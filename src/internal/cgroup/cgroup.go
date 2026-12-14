@@ -23,7 +23,7 @@ import (
 type Stat struct {
 	PodUID      string
 	ContainerID string
-	// Cumulative counters from cpu.stat.
+	// From cpu.stat.
 	UsageUsec     uint64
 	Periods       uint64
 	Throttled     uint64

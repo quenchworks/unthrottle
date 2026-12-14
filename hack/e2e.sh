@@ -27,7 +27,6 @@ sed -e 's/name: burn$/name: burn-raise/' -e 's/app: burn }/app: burn-raise }/g' 
   examples/throttled-deployment.yaml | kubectl apply -f -
 sed -e 's/name: burn$/name: burn-watch/' -e 's/app: burn }/app: burn-watch }/g' -e '/remove-cpu-limit: "true"/d' \
   examples/throttled-deployment.yaml | kubectl apply -f -
-# opted in by its namespace only
 kubectl create namespace optin --dry-run=client -o yaml | kubectl apply -f -
 kubectl annotate --overwrite namespace optin unthrottle.quench-works.com/remove-cpu-limit=true
 sed -e '/remove-cpu-limit: "true"/d' examples/throttled-deployment.yaml | kubectl -n optin apply -f -
