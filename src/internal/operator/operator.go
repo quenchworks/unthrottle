@@ -1,0 +1,571 @@
+// Package operator collects every agent's report, turns the cumulative cgroup counters into throttling over a
+// sliding window per workload, keeps one ThrottleReport per workload, and removes limits.cpu from workloads
+// that opt in with the remove-cpu-limit annotation.
+package operator
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+
+	v1 "github.com/quenchworks/unthrottle/src/api/v1alpha1"
+	"github.com/quenchworks/unthrottle/src/internal/report"
+	"github.com/quenchworks/unthrottle/src/internal/telemetry"
+)
+
+var workloadGVR = map[string]schema.GroupVersionResource{
+	"Deployment":  {Group: "apps", Version: "v1", Resource: "deployments"},
+	"StatefulSet": {Group: "apps", Version: "v1", Resource: "statefulsets"},
+	"DaemonSet":   {Group: "apps", Version: "v1", Resource: "daemonsets"},
+	"Job":         {Group: "batch", Version: "v1", Resource: "jobs"},
+	"Pod":         {Group: "", Version: "v1", Resource: "pods"},
+}
+
+// Config is read from flags in main.
+type Config struct {
+	AgentNamespace string
+	AgentSelector  string
+	AgentPort      int
+	Listen         string
+	Interval       time.Duration
+	Window         time.Duration
+	// Threshold is the share of runnable CFS periods that were throttled, 0..1, at which a CPU limit counts as
+	// hurting the workload.
+	Threshold float64
+	// MinPeriods is how many runnable periods the window needs before the operator judges or acts.
+	MinPeriods uint64
+	// OTLPEndpoint, when set, receives the per-workload metrics over OTLP/HTTP (http://otel-collector:4318).
+	OTLPEndpoint string
+	// AlertmanagerURL, when set, receives a CPULimitThrottling alert per hurting container (http://alertmanager:9093).
+	AlertmanagerURL string
+	// Namespaces limits the operator to these namespaces; empty means all. ExcludeNamespaces wins over it.
+	Namespaces        []string
+	ExcludeNamespaces []string
+	Version           string
+}
+
+type workloadKey struct{ Namespace, Kind, Name string }
+
+type delta struct {
+	at                              time.Time
+	periods, throttled, throttledUs uint64
+	usageUs                         uint64
+	seconds                         float64
+}
+
+type series struct {
+	request, limit float64
+	pods           map[string]bool
+	deltas         []delta
+}
+
+type operator struct {
+	cfg  Config
+	kube kubernetes.Interface
+	dyn  dynamic.Interface
+	http *http.Client
+
+	prev    map[string]report.Container // podUID/containerID -> last sample
+	prevAt  map[string]time.Time
+	windows map[workloadKey]map[string]*series // container name -> series
+	rsOwner map[string]string                  // namespace/replicaset -> deployment ("" for a bare ReplicaSet)
+
+	start     time.Time
+	throttled map[workloadKey]bool // last judgement, so Events fire on change and not every interval
+
+	mu      sync.RWMutex
+	metrics []telemetry.Point
+}
+
+// Run reconciles every Interval until ctx ends. ponytail: one replica, no leader election; add a Lease if it
+// ever runs with more than one.
+func Run(ctx context.Context, cfg Config, kube kubernetes.Interface, dyn dynamic.Interface) error {
+	o := &operator{
+		cfg: cfg, kube: kube, dyn: dyn, http: &http.Client{Timeout: 5 * time.Second},
+		prev: map[string]report.Container{}, prevAt: map[string]time.Time{},
+		windows: map[workloadKey]map[string]*series{}, rsOwner: map[string]string{}, start: time.Now(), throttled: map[workloadKey]bool{},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/metrics", o.serveMetrics)
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
+	srv := &http.Server{Addr: cfg.Listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			slog.Error("metrics server", "err", err)
+		}
+	}()
+	defer srv.Close()
+	slog.Info("operator running", "agents", cfg.AgentNamespace+"/"+cfg.AgentSelector, "window", cfg.Window, "threshold", cfg.Threshold)
+	t := time.NewTicker(cfg.Interval)
+	defer t.Stop()
+	for {
+		if err := o.reconcile(ctx); err != nil {
+			slog.Warn("reconcile", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-t.C:
+		}
+	}
+}
+
+func (o *operator) reconcile(ctx context.Context) error {
+	agents, err := o.kube.CoreV1().Pods(o.cfg.AgentNamespace).List(ctx, metav1.ListOptions{LabelSelector: o.cfg.AgentSelector})
+	if err != nil {
+		return fmt.Errorf("list agents: %w", err)
+	}
+	now := time.Now()
+	seen := map[string]bool{}
+	for _, r := range o.fetchAll(ctx, agents.Items) {
+		for _, c := range r.Containers {
+			if !o.watched(c.Namespace) {
+				continue
+			}
+			key := c.PodUID + "/" + c.ContainerID
+			seen[key] = true
+			wk, err := o.workload(ctx, c)
+			if err != nil {
+				slog.Warn("resolve workload", "pod", c.Namespace+"/"+c.Pod, "err", err)
+				continue
+			}
+			if pc, ok := o.prev[key]; ok && c.Periods >= pc.Periods && c.Throttled >= pc.Throttled {
+				o.add(wk, c, delta{
+					at: now, periods: c.Periods - pc.Periods, throttled: c.Throttled - pc.Throttled,
+					throttledUs: c.ThrottledUsec - pc.ThrottledUsec, usageUs: c.UsageUsec - pc.UsageUsec,
+					seconds: r.Time.Sub(o.prevAt[key]).Seconds(),
+				})
+			} else {
+				o.add(wk, c, delta{at: now}) // first sight: register the series, no rate yet
+			}
+			o.prev[key], o.prevAt[key] = c, r.Time
+		}
+	}
+	for k := range o.prev {
+		if !seen[k] {
+			delete(o.prev, k)
+			delete(o.prevAt, k)
+		}
+	}
+	var pts []telemetry.Point
+	var alerts []telemetry.Alert
+	for wk, ctrs := range o.windows {
+		var keep bool
+		for _, s := range ctrs {
+			s.deltas = trim(s.deltas, now.Add(-o.cfg.Window))
+			keep = keep || len(s.deltas) > 0
+		}
+		if !keep {
+			delete(o.windows, wk)
+			delete(o.throttled, wk)
+			continue
+		}
+		st := o.summarize(wk, ctrs)
+		var hurt []string
+		for _, c := range st.Containers {
+			if o.hurting(c) {
+				hurt = append(hurt, c.Name)
+			}
+		}
+		if len(hurt) > 0 != o.throttled[wk] {
+			o.throttled[wk] = len(hurt) > 0
+			if len(hurt) > 0 {
+				o.event(ctx, wk, corev1.EventTypeWarning, "CPUThrottled", fmt.Sprintf("%s: %s", strings.Join(hurt, ", "), st.Recommendation))
+			}
+		}
+		if msg, err := o.remediate(ctx, wk, st); err != nil {
+			slog.Warn("remediate", "workload", wk, "err", err)
+		} else if msg != "" {
+			st.LastAction = &v1.Action{Time: now.UTC().Format(time.RFC3339), Message: msg}
+			slog.Info("remediated", "workload", wk, "action", msg)
+			o.event(ctx, wk, corev1.EventTypeNormal, "CPULimitRemoved", msg)
+		}
+		if err := o.writeReport(ctx, wk, st); err != nil {
+			slog.Warn("write report", "workload", wk, "err", err)
+		}
+		for _, c := range st.Containers {
+			attrs := map[string]string{"namespace": wk.Namespace, "kind": wk.Kind, "name": wk.Name, "container": c.Name}
+			pts = append(pts,
+				telemetry.Point{Name: "unthrottle_workload_throttled_ratio", Help: "Share of runnable CFS periods throttled by the CPU limit over the window.", Value: c.ThrottledRatio, Attrs: attrs},
+				telemetry.Point{Name: "unthrottle_workload_throttled_seconds", Help: "Seconds throttled by the CPU limit over the window, all pods.", Value: c.ThrottledSeconds, Attrs: attrs},
+				telemetry.Point{Name: "unthrottle_workload_cpu_limit_cores", Help: "limits.cpu of the container in cores; 0 when unset.", Value: c.LimitCores, Attrs: attrs},
+				telemetry.Point{Name: "unthrottle_workload_cpu_usage_cores", Help: "Average CPU used per pod over the window, in cores.", Value: c.UsageCores / float64(max(c.Pods, 1)), Attrs: attrs})
+			if o.hurting(c) {
+				alerts = append(alerts, telemetry.Alert{
+					Labels: map[string]string{"alertname": "CPULimitThrottling", "severity": "warning", "namespace": wk.Namespace,
+						"workload_kind": wk.Kind, "workload": wk.Name, "container": c.Name},
+					Annotations: map[string]string{
+						"summary": fmt.Sprintf("%s/%s container %s is throttled by its CPU limit", wk.Kind, wk.Name, c.Name),
+						"description": fmt.Sprintf("Throttled in %.0f%% of runnable CFS periods over %s (limit %g cores, request %g). Remove limits.cpu and keep requests.cpu, or annotate the workload %s=true to let unthrottle do it.",
+							c.ThrottledRatio*100, o.cfg.Window, c.LimitCores, c.RequestCores, v1.RemoveCPULimitAnnotation),
+					},
+					StartsAt: now, EndsAt: now.Add(3 * o.cfg.Interval),
+				})
+			}
+		}
+	}
+	sort.Slice(pts, func(i, j int) bool { return pts[i].Name < pts[j].Name })
+	o.mu.Lock()
+	o.metrics = pts
+	o.mu.Unlock()
+	if o.cfg.OTLPEndpoint != "" {
+		if err := telemetry.OTLP(ctx, o.cfg.OTLPEndpoint, "unthrottle-operator", o.cfg.Version, o.start, pts); err != nil {
+			slog.Warn("otlp push", "err", err)
+		}
+	}
+	if o.cfg.AlertmanagerURL != "" {
+		if err := telemetry.Alertmanager(ctx, o.cfg.AlertmanagerURL, alerts); err != nil {
+			slog.Warn("alertmanager push", "err", err)
+		}
+	}
+	return nil
+}
+
+// fetchAll pulls every running agent's report concurrently, at most 16 in flight, so one cycle takes about one
+// round trip however many nodes there are. Failed agents are logged and left out.
+func (o *operator) fetchAll(ctx context.Context, pods []corev1.Pod) []report.Node {
+	out := make([]*report.Node, len(pods))
+	sem := make(chan struct{}, 16)
+	var wg sync.WaitGroup
+	for i := range pods {
+		p := &pods[i]
+		if p.Status.Phase != corev1.PodRunning || p.Status.PodIP == "" {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			r, err := o.fetch(ctx, p.Status.PodIP)
+			if err != nil {
+				slog.Warn("agent report", "pod", p.Name, "err", err)
+				return
+			}
+			out[i] = &r
+		}()
+	}
+	wg.Wait()
+	var rs []report.Node
+	for _, r := range out {
+		if r != nil {
+			rs = append(rs, *r)
+		}
+	}
+	return rs
+}
+
+func (o *operator) fetch(ctx context.Context, ip string) (report.Node, error) {
+	var r report.Node
+	u := "http://" + net.JoinHostPort(ip, strconv.Itoa(o.cfg.AgentPort)) + "/report"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return r, err
+	}
+	resp, err := o.http.Do(req)
+	if err != nil {
+		return r, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return r, fmt.Errorf("%s: HTTP %d", u, resp.StatusCode)
+	}
+	return r, json.NewDecoder(resp.Body).Decode(&r)
+}
+
+// workload maps a container to the object that owns its pod: a ReplicaSet's Deployment, a StatefulSet,
+// DaemonSet or Job, or the pod itself.
+func (o *operator) workload(ctx context.Context, c report.Container) (workloadKey, error) {
+	switch c.OwnerKind {
+	case "":
+		return workloadKey{c.Namespace, "Pod", c.Pod}, nil
+	case "ReplicaSet":
+		k := c.Namespace + "/" + c.OwnerName
+		dep, ok := o.rsOwner[k]
+		if !ok {
+			rs, err := o.kube.AppsV1().ReplicaSets(c.Namespace).Get(ctx, c.OwnerName, metav1.GetOptions{})
+			if err != nil {
+				return workloadKey{}, err
+			}
+			if ref := metav1.GetControllerOf(rs); ref != nil && ref.Kind == "Deployment" {
+				dep = ref.Name
+			}
+			o.rsOwner[k] = dep // ponytail: never evicted; one short string per ReplicaSet ever seen
+		}
+		if dep == "" {
+			return workloadKey{c.Namespace, "ReplicaSet", c.OwnerName}, nil
+		}
+		return workloadKey{c.Namespace, "Deployment", dep}, nil
+	default:
+		return workloadKey{c.Namespace, c.OwnerKind, c.OwnerName}, nil
+	}
+}
+
+func (o *operator) add(wk workloadKey, c report.Container, d delta) {
+	ctrs := o.windows[wk]
+	if ctrs == nil {
+		ctrs = map[string]*series{}
+		o.windows[wk] = ctrs
+	}
+	s := ctrs[c.Container]
+	if s == nil {
+		s = &series{pods: map[string]bool{}}
+		ctrs[c.Container] = s
+	}
+	s.request, s.limit = c.RequestCores, c.LimitCores
+	s.pods[c.Pod] = true
+	s.deltas = append(s.deltas, d)
+}
+
+func trim(ds []delta, cutoff time.Time) []delta {
+	i := 0
+	for i < len(ds) && ds[i].at.Before(cutoff) {
+		i++
+	}
+	return ds[i:]
+}
+
+func (o *operator) summarize(wk workloadKey, ctrs map[string]*series) v1.ThrottleReportStatus {
+	st := v1.ThrottleReportStatus{Workload: v1.WorkloadRef{Kind: wk.Kind, Name: wk.Name}, Window: o.cfg.Window.String(), Updated: time.Now().UTC().Format(time.RFC3339)}
+	names := make([]string, 0, len(ctrs))
+	for n := range ctrs {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var worst []string
+	for _, n := range names {
+		s := ctrs[n]
+		cs := v1.ContainerStatus{Name: n, Pods: len(s.pods), RequestCores: s.request, LimitCores: s.limit}
+		var secs float64
+		var usage uint64
+		for _, d := range s.deltas {
+			cs.Periods += d.periods
+			cs.ThrottledPeriods += d.throttled
+			cs.ThrottledSeconds += float64(d.throttledUs) / 1e6
+			usage += d.usageUs
+			secs += d.seconds
+		}
+		if cs.Periods > 0 {
+			cs.ThrottledRatio = float64(cs.ThrottledPeriods) / float64(cs.Periods)
+		}
+		if secs > 0 {
+			cs.UsageCores = float64(usage) / 1e6 / secs
+		}
+		cs.Recommendation = o.recommend(cs)
+		if cs.ThrottledRatio > st.ThrottledRatio {
+			st.ThrottledRatio = cs.ThrottledRatio
+		}
+		if o.hurting(cs) {
+			worst = append(worst, n)
+		}
+		st.Containers = append(st.Containers, cs)
+	}
+	st.Throttled = fmt.Sprintf("%.0f%%", st.ThrottledRatio*100)
+	switch {
+	case len(worst) > 0:
+		st.Recommendation = "remove limits.cpu, keep requests.cpu: " + strings.Join(worst, ", ")
+	case anyLimit(st.Containers):
+		st.Recommendation = "CPU limit set, not throttling over the window"
+	default:
+		st.Recommendation = "no CPU limit"
+	}
+	return st
+}
+
+func (o *operator) hurting(c v1.ContainerStatus) bool {
+	return c.LimitCores > 0 && c.Periods >= o.cfg.MinPeriods && c.ThrottledRatio >= o.cfg.Threshold
+}
+
+func (o *operator) recommend(c v1.ContainerStatus) string {
+	switch {
+	case c.LimitCores == 0:
+		return "no CPU limit"
+	case c.Periods < o.cfg.MinPeriods:
+		return "collecting"
+	case c.ThrottledRatio >= o.cfg.Threshold:
+		r := fmt.Sprintf("throttled in %.0f%% of CFS periods: remove limits.cpu", c.ThrottledRatio*100)
+		if c.RequestCores == 0 {
+			r += " and set requests.cpu"
+		}
+		return r
+	default:
+		return "below threshold"
+	}
+}
+
+func anyLimit(cs []v1.ContainerStatus) bool {
+	for _, c := range cs {
+		if c.LimitCores > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// remediate removes limits.cpu from hurting containers of an opted-in workload. When a container has no
+// requests.cpu, the limit moves into the request so the pod keeps the CPU it was scheduled with.
+func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.ThrottleReportStatus) (string, error) {
+	if wk.Kind != "Deployment" && wk.Kind != "StatefulSet" && wk.Kind != "DaemonSet" {
+		return "", nil
+	}
+	var hurting []string
+	for _, c := range st.Containers {
+		if o.hurting(c) {
+			hurting = append(hurting, c.Name)
+		}
+	}
+	if len(hurting) == 0 {
+		return "", nil
+	}
+	obj, err := o.dyn.Resource(workloadGVR[wk.Kind]).Namespace(wk.Namespace).Get(ctx, wk.Name, metav1.GetOptions{})
+	if err != nil {
+		return "", err
+	}
+	if obj.GetAnnotations()[v1.RemoveCPULimitAnnotation] != "true" {
+		return "", nil
+	}
+	ctrs, _, _ := unstructured.NestedSlice(obj.Object, "spec", "template", "spec", "containers")
+	type op struct {
+		Op    string `json:"op"`
+		Path  string `json:"path"`
+		Value any    `json:"value,omitempty"`
+	}
+	var ops []op
+	var done []string
+	for i, raw := range ctrs {
+		c, _ := raw.(map[string]any)
+		name, _ := c["name"].(string)
+		if !contains(hurting, name) {
+			continue
+		}
+		limit, ok, _ := unstructured.NestedFieldNoCopy(c, "resources", "limits", "cpu")
+		if !ok {
+			continue // already gone; old pods are still rolling out
+		}
+		base := fmt.Sprintf("/spec/template/spec/containers/%d/resources", i)
+		ops = append(ops, op{Op: "test", Path: base + "/limits/cpu", Value: limit})
+		if _, has, _ := unstructured.NestedFieldNoCopy(c, "resources", "requests", "cpu"); !has {
+			if _, hasReq, _ := unstructured.NestedMap(c, "resources", "requests"); !hasReq {
+				ops = append(ops, op{Op: "add", Path: base + "/requests", Value: map[string]any{}})
+			}
+			ops = append(ops, op{Op: "add", Path: base + "/requests/cpu", Value: limit})
+		}
+		ops = append(ops, op{Op: "remove", Path: base + "/limits/cpu"})
+		done = append(done, fmt.Sprintf("%s (limit %v)", name, limit))
+	}
+	if len(ops) == 0 {
+		return "", nil
+	}
+	b, _ := json.Marshal(ops)
+	if _, err := o.dyn.Resource(workloadGVR[wk.Kind]).Namespace(wk.Namespace).Patch(ctx, wk.Name, types.JSONPatchType, b, metav1.PatchOptions{}); err != nil {
+		return "", fmt.Errorf("patch %s/%s: %w", wk.Kind, wk.Name, err)
+	}
+	return "removed limits.cpu from " + strings.Join(done, ", "), nil
+}
+
+func contains(xs []string, x string) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
+}
+
+func reportName(wk workloadKey) string {
+	n := strings.ToLower(wk.Kind) + "-" + wk.Name
+	if len(n) > 253 {
+		n = n[:253]
+	}
+	return n
+}
+
+func (o *operator) writeReport(ctx context.Context, wk workloadKey, st v1.ThrottleReportStatus) error {
+	rc := o.dyn.Resource(v1.ThrottleReportResource).Namespace(wk.Namespace)
+	name := reportName(wk)
+	cur, err := rc.Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		obj := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": v1.GroupVersion.String(),
+			"kind":       "ThrottleReport",
+			"metadata": map[string]any{
+				"name": name, "namespace": wk.Namespace,
+				"labels": map[string]any{v1.KindLabel: wk.Kind},
+			},
+		}}
+		if w, err := o.dyn.Resource(workloadGVR[wk.Kind]).Namespace(wk.Namespace).Get(ctx, wk.Name, metav1.GetOptions{}); err == nil {
+			// owned by the workload, so the report goes when the workload does
+			obj.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: w.GetAPIVersion(), Kind: w.GetKind(), Name: w.GetName(), UID: w.GetUID()}})
+		}
+		if cur, err = rc.Create(ctx, obj, metav1.CreateOptions{}); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	if st.LastAction == nil {
+		if prev, ok, _ := unstructured.NestedMap(cur.Object, "status", "lastAction"); ok {
+			st.LastAction = &v1.Action{Time: fmt.Sprint(prev["time"]), Message: fmt.Sprint(prev["message"])}
+		}
+	}
+	b, _ := json.Marshal(st)
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		return err
+	}
+	cur.Object["status"] = m
+	_, err = rc.UpdateStatus(ctx, cur, metav1.UpdateOptions{})
+	return err
+}
+
+func (o *operator) serveMetrics(w http.ResponseWriter, _ *http.Request) {
+	o.mu.RLock()
+	defer o.mu.RUnlock()
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	telemetry.WriteProm(w, o.metrics)
+}
+
+func (o *operator) watched(ns string) bool {
+	if contains(o.cfg.ExcludeNamespaces, ns) {
+		return false
+	}
+	return len(o.cfg.Namespaces) == 0 || contains(o.cfg.Namespaces, ns)
+}
+
+// event records a Kubernetes Event on the workload, so kubectl describe and event exporters see it.
+func (o *operator) event(ctx context.Context, wk workloadKey, typ, reason, msg string) {
+	now := metav1.Now()
+	api := "apps/v1"
+	if wk.Kind == "Job" || wk.Kind == "CronJob" {
+		api = "batch/v1"
+	} else if wk.Kind == "Pod" {
+		api = "v1"
+	}
+	_, err := o.kube.CoreV1().Events(wk.Namespace).Create(ctx, &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{GenerateName: strings.ToLower(wk.Name) + "-", Namespace: wk.Namespace},
+		InvolvedObject: corev1.ObjectReference{APIVersion: api, Kind: wk.Kind, Name: wk.Name, Namespace: wk.Namespace},
+		Type:           typ, Reason: reason, Message: msg,
+		Source:         corev1.EventSource{Component: "unthrottle"},
+		FirstTimestamp: now, LastTimestamp: now, Count: 1,
+	}, metav1.CreateOptions{})
+	if err != nil {
+		slog.Warn("event", "workload", wk, "reason", reason, "err", err)
+	}
+}

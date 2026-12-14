@@ -1,0 +1,37 @@
+# Roadmap
+
+Shipped first, then what comes next in rough order. Each line is one change someone can pick up.
+
+## 1.0 (shipped)
+
+- Agent DaemonSet: cgroup v2 `cpu.stat` per container, systemd and cgroupfs drivers, kubelet in its own slice (kind).
+- Operator: sliding window per workload, ThrottleReport CRD with printer columns, ownerReference cleanup.
+- Opt-in remediation: removes `limits.cpu`, keeps or sets `requests.cpu`, only on annotated workloads.
+- Telemetry: Prometheus `/metrics`, ServiceMonitor and PrometheusRule, Alertmanager push, OTLP/HTTP push,
+  Kubernetes Events (`CPUThrottled`, `CPULimitRemoved`).
+- Namespace include and exclude filters, report-only mode (`operator.remediate=false`).
+- Performance: node-scoped pod watch (no API call per sample), parallel agent collection, a scan 82% faster
+  with 90% less memory than the first cut.
+- Releases: `MAJOR.MINOR.YYYYMMDDNN` counter, Linux and macOS binaries, signed multi-arch image with SBOM and
+  provenance, Helm chart on quench-common.
+
+## Next
+
+- **Raise instead of remove.** `unthrottle.quench-works.com/mode: raise` lifts `limits.cpu` to the observed
+  p99 usage plus headroom, for teams that must keep a limit.
+- **Restore.** Keep the removed limit in an annotation and put it back with
+  `unthrottle.quench-works.com/restore=true`.
+- **Dry-run diff.** ThrottleReport `status.proposedPatch` shows the exact JSON patch before anyone opts in.
+- **Burst-aware judgement.** Read `nr_bursts` and `burst_usec`; suggest `cpu.max.burst` where the kernel
+  supports it instead of removing the limit.
+- **PSI.** Add `cpu.pressure` (some/full avg10) next to throttling, to show stalls that are not quota.
+- **Per-container latency hint.** Estimate the stall per period (`throttled_usec / nr_throttled`) and report it
+  in the ThrottleReport, the number that explains slow requests.
+- **cgroup v1.** Optional reader for `cpu,cpuacct` on Amazon Linux 2 and unconverted RHEL 8 nodes.
+- **Leader election.** A Lease so the operator can run two replicas.
+- **Persisted window.** Seed the window from Prometheus on start so a restart does not forget 10 minutes.
+- **CLI report.** `unthrottle top` prints the most throttled workloads from the cluster, no install needed.
+- **Grafana dashboard** shipped as a ConfigMap with the chart.
+- **Policy export.** Generate a Kyverno or Gatekeeper policy that blocks new CPU limits on workloads
+  unthrottle had to fix.
+- **Namespace label selector** in place of a fixed list.

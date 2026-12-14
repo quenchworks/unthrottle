@@ -1,0 +1,76 @@
+// Package v1alpha1 is the unthrottle.quench-works.com/v1alpha1 API: the ThrottleReport the operator keeps per
+// workload. config/crd/bases holds its CustomResourceDefinition; keep the two in step.
+package v1alpha1
+
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+)
+
+// Group is the API group of every unthrottle resource.
+const Group = "unthrottle.quench-works.com"
+
+// RemoveCPULimitAnnotation opts a Deployment, StatefulSet or DaemonSet into having limits.cpu removed from
+// containers the operator finds throttled.
+const RemoveCPULimitAnnotation = Group + "/remove-cpu-limit"
+
+// KindLabel on a ThrottleReport names the kind of workload it covers.
+const KindLabel = Group + "/kind"
+
+// GroupVersion is unthrottle.quench-works.com/v1alpha1.
+var GroupVersion = schema.GroupVersion{Group: Group, Version: "v1alpha1"}
+
+// ThrottleReportResource is the plural resource the dynamic client addresses.
+var ThrottleReportResource = GroupVersion.WithResource("throttlereports")
+
+// ThrottleReport is CPU throttling for one workload over the operator's window. It has no spec: the operator
+// writes the status and nothing reads a desired state.
+type ThrottleReport struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Status            ThrottleReportStatus `json:"status,omitempty"`
+}
+
+// ThrottleReportStatus is the measurement and what to do about it.
+type ThrottleReportStatus struct {
+	Workload WorkloadRef `json:"workload"`
+	// Window is how much history the numbers cover, e.g. "10m0s".
+	Window string `json:"window"`
+	// Updated is when the operator last wrote this status (RFC 3339).
+	Updated string `json:"updated"`
+	// Throttled is ThrottledRatio as a percentage, for kubectl get.
+	Throttled string `json:"throttled"`
+	// ThrottledRatio is the worst container's share of runnable CFS periods that were throttled, 0..1.
+	ThrottledRatio float64           `json:"throttledRatio"`
+	Recommendation string            `json:"recommendation"`
+	Containers     []ContainerStatus `json:"containers"`
+	// LastAction is the operator's last change to the workload, if it made one.
+	LastAction *Action `json:"lastAction,omitempty"`
+}
+
+// WorkloadRef names the workload a report covers.
+type WorkloadRef struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
+// ContainerStatus is one container summed across all of the workload's pods.
+type ContainerStatus struct {
+	Name             string  `json:"name"`
+	Pods             int     `json:"pods"`
+	RequestCores     float64 `json:"requestCores"`
+	LimitCores       float64 `json:"limitCores"`
+	Periods          uint64  `json:"periods"`
+	ThrottledPeriods uint64  `json:"throttledPeriods"`
+	ThrottledRatio   float64 `json:"throttledRatio"`
+	ThrottledSeconds float64 `json:"throttledSeconds"`
+	// UsageCores is CPU used over the window, summed across pods.
+	UsageCores     float64 `json:"usageCores"`
+	Recommendation string  `json:"recommendation"`
+}
+
+// Action records a change the operator made.
+type Action struct {
+	Time    string `json:"time"`
+	Message string `json:"message"`
+}

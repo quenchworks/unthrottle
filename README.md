@@ -1,0 +1,139 @@
+# unthrottle
+
+**English** · [العربية](README.ar.md) · [Español](README.es.md)
+
+<p align="center">
+  <a href="https://github.com/quenchworks/unthrottle/actions/workflows/ci.yml"><img src="https://github.com/quenchworks/unthrottle/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
+  <a href="https://quench-works.com/images/unthrottle"><img src="https://img.shields.io/badge/image-ghcr.io%2Fquenchworks-black" alt="image"></a>
+  <a href="https://quench-works.com/charts/unthrottle"><img src="https://img.shields.io/badge/helm-chart-black" alt="helm chart"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-black" alt="MIT"></a>
+</p>
+
+unthrottle finds Kubernetes containers that their CPU limit is slowing down, tells you which workloads they belong to, and, where you opt in, removes the limit.
+
+A container with `limits.cpu` gets a CFS quota: once it spends its share of a 100 ms period it is paused until the next one, even on an idle node. Average CPU can sit at 30% while requests stall for tens of milliseconds. The kernel counts every one of those pauses; unthrottle reads the counters, joins them with the pods that own them, and turns them into a per-workload answer.
+
+## How it works
+
+<p align="center"><img src=".github/assets/architecture.svg" alt="Architecture: an agent DaemonSet reads cgroup v2 cpu.stat on every node; the operator collects the reports and writes ThrottleReports, Events, alerts and OTLP metrics." width="860"></p>
+
+<p align="center"><img src=".github/assets/flow.svg" alt="Flow: measure, judge, report, opt in, fix." width="860"></p>
+
+- **agent**, one per node: reads `nr_periods`, `nr_throttled`, `throttled_usec` and `usage_usec` from every container cgroup, read-only and unprivileged. Serves Prometheus `/metrics` and a JSON `/report`.
+- **operator**, one replica: collects every agent's report, rolls containers up to their Deployment, StatefulSet, DaemonSet or Job, and judges each container over a sliding window (10 minutes by default).
+
+A container counts as **throttled** when its CPU limit paused it in at least 5% of the periods it wanted to run, over at least 300 periods (30 s of runnable time). Both are flags.
+
+## Install
+
+```bash
+helm install unthrottle oci://ghcr.io/quenchworks/charts/unthrottle -n unthrottle-system --create-namespace
+kubectl get throttlereports -A
+```
+
+```
+NAMESPACE   NAME             KIND         WORKLOAD   THROTTLED   RECOMMENDATION
+shop        deployment-api   Deployment   api        38%         remove limits.cpu, keep requests.cpu: api
+```
+
+Other ways to get it:
+
+```bash
+go install github.com/quenchworks/unthrottle/src/cmd/unthrottle@latest       # the CLI
+docker pull ghcr.io/quenchworks/images/unthrottle:<version>                  # catalog image, CVE-gated
+docker pull ghcr.io/quenchworks/unthrottle:<version>                         # release image
+```
+
+Release tarballs for Linux and macOS (amd64, arm64), the packaged chart and signed checksums are on the
+[releases page](https://github.com/quenchworks/unthrottle/releases).
+
+Let unthrottle fix a workload by annotating it. It removes `limits.cpu` from the throttled containers only, and sets `requests.cpu` to the old limit when the container had no request:
+
+```bash
+kubectl annotate deploy/api unthrottle.quench-works.com/remove-cpu-limit=true
+```
+
+Without the annotation nothing is changed. `operator.remediate=false` takes the patch permission away entirely.
+
+## Telemetry
+
+| Where | What |
+|---|---|
+| Prometheus | `unthrottle_cpu_*` counters per container from each agent, `unthrottle_workload_*` gauges from the operator. `serviceMonitor.enabled=true` scrapes both. |
+| PrometheusRule | `prometheusRule.enabled=true` adds `CPULimitThrottling` and `UnthrottleAgentMissing`. |
+| Alertmanager | `operator.alertmanagerURL` makes the operator post `CPULimitThrottling` itself, one alert per throttled container, resolved when it stops. |
+| OpenTelemetry | `otlpEndpoint` pushes the same metrics over OTLP/HTTP to a collector. |
+| Kubernetes Events | `CPUThrottled` when a workload starts being throttled, `CPULimitRemoved` when the operator lifts a limit. |
+
+## Configuration
+
+| Value | Default | Meaning |
+|---|---|---|
+| `operator.window` | `10m` | History a judgement uses |
+| `operator.threshold` | `0.05` | Throttled share of runnable periods that counts as hurting |
+| `operator.minPeriods` | `300` | Runnable periods needed before judging or acting |
+| `operator.remediate` | `true` | Grant patch rights for opt-in limit removal |
+| `operator.namespaces` / `excludeNamespaces` | `[]` | Namespace filter |
+| `agent.cgroupRoot` | `/sys/fs/cgroup` | cgroup v2 mount on the node |
+
+The full list is in [charts/unthrottle/values.yaml](charts/unthrottle/values.yaml).
+
+## Performance
+
+Measured on a 110-pod node layout (440 containers, 200 unrelated system services), `go test -bench Scan`:
+
+| | First cut | Now | Change |
+|---|---|---|---|
+| Scan time per sample | 13.9 ms | 2.47 ms | **82% faster** |
+| Memory per sample | 3.59 MB | 0.35 MB | 90% less |
+| Allocations per sample | 13,766 | 3,785 | 72% fewer |
+| API server calls per sample, per node | 1 pod LIST | 0 (watch cache) | gone |
+
+The operator collects agent reports in parallel, so a cycle takes about one round trip however many nodes the
+cluster has. Images are about 48 MB, static, on the QuenchWorks `static` base.
+
+## Requirements
+
+Kubernetes 1.25 or newer. Nodes on **cgroup v2**, amd64 or arm64, with containerd or CRI-O and either cgroup driver. The binary is static, so the distribution does not matter:
+
+| Node OS | cgroup v2 by default |
+|---|---|
+| Ubuntu 21.10+, Debian 11+, Fedora 31+, Arch | yes |
+| RHEL, Rocky, Alma 9+ | yes |
+| RHEL 8 | boot with `systemd.unified_cgroup_hierarchy=1` |
+| Amazon Linux 2023, Bottlerocket, Flatcar, Talos, GKE COS, AKS Azure Linux | yes |
+| Amazon Linux 2 | no (cgroup v1, on the roadmap) |
+
+Windows nodes have no CFS quota; the chart keeps both components on `kubernetes.io/os: linux`. The CLI also builds for macOS, to run the operator from a laptop against a kubeconfig.
+
+## Develop
+
+```bash
+make help        # every target
+make check       # gofmt, vet, tests, CVE scan, chart lint
+make dist        # release tarballs, chart and checksums in dist/
+make next-version
+make e2e         # kind cluster, install, throttle a sample pod, wait for the report and the fix
+make kind-down
+```
+
+```
+go.mod                   module github.com/quenchworks/unthrottle
+src/cmd/unthrottle       entrypoint
+src/api/v1alpha1         ThrottleReport types
+src/internal/agent       per-node sampler and HTTP server
+src/internal/cgroup      cgroup v2 walker and cpu.stat parser
+src/internal/operator    window, judgement, reports, remediation
+src/internal/telemetry   Prometheus text, OTLP/HTTP, Alertmanager
+charts/unthrottle        Helm chart, CRD in crds/
+examples/                a deliberately throttled Deployment
+hack/                    e2e assertions, release version counter
+```
+
+## Roadmap
+
+See [ROADMAP.md](ROADMAP.md).
+
+## License
+
+[MIT](LICENSE)

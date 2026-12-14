@@ -1,0 +1,7 @@
+# Fast settings for the kind end-to-end test (make e2e): judge after 100 periods inside a 2 minute window.
+agent:
+  interval: 5s
+operator:
+  interval: 10s
+  window: 2m
+  minPeriods: 100

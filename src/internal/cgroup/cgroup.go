@@ -1,0 +1,246 @@
+// Package cgroup reads CPU throttling counters for Kubernetes containers from a cgroup v2 hierarchy.
+//
+// The kubelet lays containers out under kubepods, either systemd-style
+// (kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod<uid>.slice/cri-containerd-<id>.scope) or
+// cgroupfs-style (kubepods/burstable/pod<uid>/<id>). Both carry the pod UID and the 64-hex container ID in
+// the path, which is all this package needs.
+package cgroup
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"golang.org/x/sys/unix"
+)
+
+// Stat is one container's cumulative CPU counters plus its CFS quota.
+type Stat struct {
+	PodUID      string
+	ContainerID string
+	// Cumulative counters from cpu.stat.
+	UsageUsec     uint64
+	Periods       uint64
+	Throttled     uint64
+	ThrottledUsec uint64
+}
+
+// Scan returns a Stat for every container cgroup under root. Only kubepods trees are read: kubepods* at the top,
+// or one level down when the kubelet runs in its own slice (kind: kubelet.slice/kubelet-kubepods.slice).
+func Scan(root string) ([]Stat, error) {
+	var out []Stat
+	top, err := dirs(root)
+	if err != nil {
+		return nil, err
+	}
+	var buf [1024]byte
+	for _, n := range top {
+		switch {
+		case strings.HasPrefix(n, "kubepods"):
+			if err := walk(filepath.Join(root, n), "", &out, &buf); err != nil {
+				return nil, err
+			}
+		case strings.Contains(n, "kube"):
+			sub, err := dirs(filepath.Join(root, n))
+			if err != nil {
+				return nil, err
+			}
+			for _, m := range sub {
+				if strings.Contains(m, "kubepods") {
+					if err := walk(filepath.Join(root, n, m), "", &out, &buf); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// walk descends QoS slices until a pod directory names the pod UID, then reads each container below it,
+// relative to the open pod directory so the kernel does not resolve the full path per container.
+func walk(dir, uid string, out *[]Stat, buf *[1024]byte) error {
+	d, names, err := list(dir)
+	if err != nil || d == nil {
+		return err
+	}
+	defer d.Close()
+	for _, n := range names {
+		if uid == "" {
+			u := podUID(n)
+			if err := walk(dir+"/"+n, u, out, buf); err != nil {
+				return err
+			}
+			continue
+		}
+		id := containerID(n)
+		if id == "" {
+			continue
+		}
+		s, err := read(int(d.Fd()), n+"/cpu.stat", buf)
+		if os.IsNotExist(err) {
+			continue // the container left between listing and reading
+		}
+		if err != nil {
+			return err
+		}
+		s.PodUID, s.ContainerID = uid, id
+		*out = append(*out, s)
+	}
+	return nil
+}
+
+// dirs lists the child cgroups of dir.
+func dirs(dir string) ([]string, error) {
+	d, names, err := list(dir)
+	if d != nil {
+		d.Close()
+	}
+	return names, err
+}
+
+// list opens dir and returns it with its child cgroups. Readdirnames skips the per-entry stat; cgroup interface
+// files are told apart by their controller prefix (cpu.stat, memory.max, ...). A vanished directory returns nil.
+func list(dir string) (*os.File, []string, error) {
+	d, err := os.Open(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil, nil
+		}
+		return nil, nil, err
+	}
+	names, err := d.Readdirnames(-1)
+	if err != nil {
+		d.Close()
+		return nil, nil, err
+	}
+	out := names[:0]
+	for _, n := range names {
+		if !isInterfaceFile(n) {
+			out = append(out, n)
+		}
+	}
+	return d, out, nil
+}
+
+func isInterfaceFile(n string) bool {
+	ctrl, _, ok := strings.Cut(n, ".")
+	if !ok {
+		return false
+	}
+	switch ctrl {
+	case "cgroup", "cpu", "cpuset", "io", "memory", "pids", "hugetlb", "rdma", "misc":
+		return true
+	}
+	return false
+}
+
+// podUID finds pod<uid> in a cgroup name, with - (cgroupfs) or _ (systemd) separators, and returns it dashed.
+func podUID(name string) string {
+	for i := strings.Index(name, "pod"); i >= 0; {
+		if u := name[i+3:]; len(u) >= 36 && isUID(u[:36]) {
+			return strings.ReplaceAll(u[:36], "_", "-")
+		}
+		j := strings.Index(name[i+3:], "pod")
+		if j < 0 {
+			break
+		}
+		i += 3 + j
+	}
+	return ""
+}
+
+func isUID(u string) bool {
+	for i := 0; i < 36; i++ {
+		c := u[i]
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if c != '-' && c != '_' {
+				return false
+			}
+		} else if !isHex(c) {
+			return false
+		}
+	}
+	return true
+}
+
+// containerID takes the 64-hex ID from cri-containerd-<id>.scope, crio-<id>.scope or a bare <id>.
+func containerID(name string) string {
+	name = strings.TrimSuffix(name, ".scope")
+	if len(name) < 64 {
+		return ""
+	}
+	id := name[len(name)-64:]
+	if len(name) > 64 && name[len(name)-65] != '-' {
+		return ""
+	}
+	for i := 0; i < 64; i++ {
+		if !isHex(id[i]) {
+			return ""
+		}
+	}
+	return id
+}
+
+func isHex(c byte) bool { return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' }
+
+func read(dirfd int, name string, buf *[1024]byte) (Stat, error) {
+	var s Stat
+	b, err := readSmall(dirfd, name, buf)
+	if err != nil {
+		return s, err
+	}
+	for len(b) > 0 {
+		var line []byte
+		if i := bytes.IndexByte(b, '\n'); i >= 0 {
+			line, b = b[:i], b[i+1:]
+		} else {
+			line, b = b, nil
+		}
+		k, v, ok := bytes.Cut(line, []byte{' '})
+		if !ok {
+			continue
+		}
+		var dst *uint64
+		switch string(k) { // the compiler does not allocate for a switch on string(bytes)
+		case "usage_usec":
+			dst = &s.UsageUsec
+		case "nr_periods":
+			dst = &s.Periods
+		case "nr_throttled":
+			dst = &s.Throttled
+		case "throttled_usec":
+			dst = &s.ThrottledUsec
+		default:
+			continue
+		}
+		*dst = atou(v)
+	}
+	return s, nil
+}
+
+func atou(b []byte) uint64 {
+	var n uint64
+	for _, c := range b {
+		if c < '0' || c > '9' {
+			break
+		}
+		n = n*10 + uint64(c-'0')
+	}
+	return n
+}
+
+// readSmall reads a cgroup file (well under 1 KiB) into buf with raw syscalls: no *os.File per read.
+func readSmall(dirfd int, path string, buf *[1024]byte) ([]byte, error) {
+	fd, err := unix.Openat(dirfd, path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	n, err := unix.Read(fd, buf[:])
+	unix.Close(fd)
+	if err != nil {
+		return nil, &os.PathError{Op: "read", Path: path, Err: err}
+	}
+	return buf[:n], nil
+}

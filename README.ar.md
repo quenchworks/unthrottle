@@ -1,0 +1,139 @@
+# unthrottle
+
+[English](README.md) · **العربية** · [Español](README.es.md)
+
+<p align="center">
+  <a href="https://github.com/quenchworks/unthrottle/actions/workflows/ci.yml"><img src="https://github.com/quenchworks/unthrottle/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
+  <a href="https://quench-works.com/images/unthrottle"><img src="https://img.shields.io/badge/image-ghcr.io%2Fquenchworks-black" alt="الصورة"></a>
+  <a href="https://quench-works.com/charts/unthrottle"><img src="https://img.shields.io/badge/helm-chart-black" alt="مخطط Helm"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-black" alt="MIT"></a>
+</p>
+
+يجد unthrottle حاويات Kubernetes التي يبطئها حد المعالج الخاص بها، ويخبرك بأحمال العمل التي تنتمي إليها، ويزيل الحد حيث توافق أنت على ذلك.
+
+الحاوية التي لها `limits.cpu` تحصل على حصة CFS: عندما تستهلك نصيبها من فترة مدتها 100 ميلي ثانية تتوقف حتى الفترة التالية، حتى لو كانت العقدة خاملة. قد يبقى متوسط استخدام المعالج عند 30% بينما تتعطل الطلبات عشرات الميلي ثواني. تعدّ النواة كل توقف من هذه التوقفات؛ يقرأ unthrottle هذه العدادات، ويربطها بالـ pods التي تملكها، ويحوّلها إلى إجابة لكل حمل عمل.
+
+## كيف يعمل
+
+<p align="center"><img src=".github/assets/architecture.svg" alt="البنية: agent على كل عقدة يقرأ cpu.stat من cgroup v2، والـ operator يجمع التقارير ويكتب ThrottleReport والأحداث والتنبيهات ومقاييس OTLP." width="860"></p>
+
+<p align="center"><img src=".github/assets/flow.svg" alt="المسار: قياس، حكم، تقرير، موافقة، إصلاح." width="860"></p>
+
+- **agent**، واحد لكل عقدة: يقرأ `nr_periods` و`nr_throttled` و`throttled_usec` و`usage_usec` من cgroup كل حاوية، للقراءة فقط وبلا صلاحيات خاصة. يقدّم `/metrics` لـ Prometheus و`/report` بصيغة JSON.
+- **operator**، نسخة واحدة: يجمع تقرير كل agent، ويضم الحاويات إلى الـ Deployment أو StatefulSet أو DaemonSet أو Job الخاص بها، ويحكم على كل حاوية عبر نافذة منزلقة (10 دقائق افتراضيًا).
+
+تُعدّ الحاوية **مخنوقة** عندما يوقفها حد المعالج في 5% على الأقل من الفترات التي أرادت أن تعمل فيها، على مدى 300 فترة على الأقل (30 ثانية من وقت التشغيل). القيمتان قابلتان للتعديل.
+
+## التثبيت
+
+```bash
+helm install unthrottle oci://ghcr.io/quenchworks/charts/unthrottle -n unthrottle-system --create-namespace
+kubectl get throttlereports -A
+```
+
+```
+NAMESPACE   NAME             KIND         WORKLOAD   THROTTLED   RECOMMENDATION
+shop        deployment-api   Deployment   api        38%         remove limits.cpu, keep requests.cpu: api
+```
+
+طرق أخرى للحصول عليه:
+
+```bash
+go install github.com/quenchworks/unthrottle/src/cmd/unthrottle@latest       # أداة سطر الأوامر
+docker pull ghcr.io/quenchworks/images/unthrottle:<version>                  # صورة الكتالوج، مفحوصة من الثغرات
+docker pull ghcr.io/quenchworks/unthrottle:<version>                         # صورة الإصدار
+```
+
+ملفات الإصدار لـ Linux وmacOS (amd64 وarm64) والمخطط المحزّم وملف checksums الموقّع موجودة في
+[صفحة الإصدارات](https://github.com/quenchworks/unthrottle/releases).
+
+ليصلح unthrottle حمل عمل، ضع عليه annotation. يزيل `limits.cpu` من الحاويات المخنوقة فقط، ويضبط `requests.cpu` على الحد القديم إذا لم يكن للحاوية request:
+
+```bash
+kubectl annotate deploy/api unthrottle.quench-works.com/remove-cpu-limit=true
+```
+
+بدون الـ annotation لا يتغير شيء. القيمة `operator.remediate=false` تسحب صلاحية التعديل بالكامل.
+
+## القياس عن بعد
+
+| أين | ماذا |
+|---|---|
+| Prometheus | عدادات `unthrottle_cpu_*` لكل حاوية من كل agent، ومقاييس `unthrottle_workload_*` من الـ operator. `serviceMonitor.enabled=true` يجمع الاثنين. |
+| PrometheusRule | `prometheusRule.enabled=true` يضيف `CPULimitThrottling` و`UnthrottleAgentMissing`. |
+| Alertmanager | مع `operator.alertmanagerURL` يرسل الـ operator تنبيه `CPULimitThrottling` بنفسه، تنبيه لكل حاوية مخنوقة، ويُغلق عندما يتوقف الخنق. |
+| OpenTelemetry | `otlpEndpoint` يدفع المقاييس نفسها عبر OTLP/HTTP إلى collector. |
+| أحداث Kubernetes | `CPUThrottled` عندما يبدأ خنق حمل عمل، و`CPULimitRemoved` عندما يزيل الـ operator حدًا. |
+
+## الإعدادات
+
+| القيمة | الافتراضي | المعنى |
+|---|---|---|
+| `operator.window` | `10m` | مدة السجل الذي يعتمد عليه الحكم |
+| `operator.threshold` | `0.05` | نسبة الفترات المخنوقة التي تُعدّ ضارة |
+| `operator.minPeriods` | `300` | عدد الفترات المطلوب قبل الحكم أو التصرف |
+| `operator.remediate` | `true` | منح صلاحية التعديل لإزالة الحد عند الموافقة |
+| `operator.namespaces` / `excludeNamespaces` | `[]` | تصفية الـ namespaces |
+| `agent.cgroupRoot` | `/sys/fs/cgroup` | مسار cgroup v2 على العقدة |
+
+القائمة الكاملة في [charts/unthrottle/values.yaml](charts/unthrottle/values.yaml).
+
+## الأداء
+
+مقاس على عقدة فيها 110 pod (440 حاوية و200 خدمة نظام لا علاقة لها)، باستخدام `go test -bench Scan`:
+
+| | النسخة الأولى | الآن | التغيير |
+|---|---|---|---|
+| زمن المسح لكل عينة | 13.9 ms | 2.47 ms | **أسرع بنسبة 82%** |
+| الذاكرة لكل عينة | 3.59 MB | 0.35 MB | أقل بنسبة 90% |
+| عمليات الحجز لكل عينة | 13,766 | 3,785 | أقل بنسبة 72% |
+| طلبات API server لكل عينة ولكل عقدة | طلب LIST للـ pods | صفر (ذاكرة watch) | أُلغيت |
+
+يجمع الـ operator تقارير الـ agents بالتوازي، فتستغرق الدورة ذهابًا وإيابًا واحدًا تقريبًا مهما كان عدد العقد.
+حجم الصور قرابة 48 MB، ثابتة الربط، على صورة `static` من QuenchWorks.
+
+## المتطلبات
+
+Kubernetes 1.25 أو أحدث. عقد تعمل بـ **cgroup v2**، بمعمارية amd64 أو arm64، مع containerd أو CRI-O وأي مشغّل cgroup. الملف التنفيذي ثابت الربط، فالتوزيعة لا تهم:
+
+| نظام العقدة | cgroup v2 افتراضيًا |
+|---|---|
+| Ubuntu 21.10+، Debian 11+، Fedora 31+، Arch | نعم |
+| RHEL وRocky وAlma 9+ | نعم |
+| RHEL 8 | الإقلاع مع `systemd.unified_cgroup_hierarchy=1` |
+| Amazon Linux 2023، Bottlerocket، Flatcar، Talos، GKE COS، AKS Azure Linux | نعم |
+| Amazon Linux 2 | لا (cgroup v1، ضمن خارطة الطريق) |
+
+عقد Windows ليس فيها حصة CFS؛ يبقي المخطط المكوّنين على `kubernetes.io/os: linux`. تُبنى أداة سطر الأوامر لـ macOS أيضًا، لتشغيل الـ operator من حاسوب محمول عبر kubeconfig.
+
+## التطوير
+
+```bash
+make help        # كل الأهداف
+make check       # gofmt وvet والاختبارات وفحص الثغرات وفحص المخطط
+make dist        # ملفات الإصدار والمخطط وchecksums في dist/
+make next-version
+make e2e         # عنقود kind، تثبيت، خنق pod تجريبي، انتظار التقرير والإصلاح
+make kind-down
+```
+
+```
+go.mod                   module github.com/quenchworks/unthrottle
+src/cmd/unthrottle       نقطة الدخول
+src/api/v1alpha1         أنواع ThrottleReport
+src/internal/agent       جامع العينات لكل عقدة وخادم HTTP
+src/internal/cgroup      المرور على cgroup v2 وقراءة cpu.stat
+src/internal/operator    النافذة والحكم والتقارير والإصلاح
+src/internal/telemetry   نص Prometheus وOTLP/HTTP وAlertmanager
+charts/unthrottle        مخطط Helm، والـ CRD في crds/
+examples/                Deployment مخنوق عمدًا
+hack/                    فحوص e2e وعدّاد إصدارات
+```
+
+## خارطة الطريق
+
+انظر [ROADMAP.md](ROADMAP.md).
+
+## الرخصة
+
+[MIT](LICENSE)

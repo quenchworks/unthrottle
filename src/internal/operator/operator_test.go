@@ -1,0 +1,62 @@
+package operator
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	v1 "github.com/quenchworks/unthrottle/src/api/v1alpha1"
+)
+
+func TestSummarize(t *testing.T) {
+	o := &operator{cfg: Config{Window: 10 * time.Minute, Threshold: 0.05, MinPeriods: 300}}
+	now := time.Now()
+	ctrs := map[string]*series{
+		// limited and throttled in 40% of 1000 periods: hurting
+		"app": {request: 0.25, limit: 0.5, pods: map[string]bool{"a": true, "b": true},
+			deltas: []delta{{at: now, periods: 600, throttled: 240, throttledUs: 3e6, usageUs: 30e6, seconds: 60}, {at: now, periods: 400, throttled: 160, seconds: 60}}},
+		// limited, throttled a lot, but too few periods to judge
+		"sidecar": {limit: 0.1, pods: map[string]bool{"a": true}, deltas: []delta{{at: now, periods: 100, throttled: 90}}},
+		// no limit at all
+		"log": {request: 0.05, pods: map[string]bool{"a": true}, deltas: []delta{{at: now, periods: 2000}}},
+	}
+	st := o.summarize(workloadKey{"ns", "Deployment", "web"}, ctrs)
+	if st.Throttled != "90%" || st.Recommendation != "remove limits.cpu, keep requests.cpu: app" {
+		t.Fatalf("workload summary wrong: %+v", st)
+	}
+	got := map[string]v1.ContainerStatus{}
+	for _, c := range st.Containers {
+		got[c.Name] = c
+	}
+	app := got["app"]
+	if app.ThrottledRatio != 0.4 || app.Pods != 2 || app.ThrottledSeconds != 3 || app.UsageCores != 0.25 || !strings.HasPrefix(app.Recommendation, "throttled in 40%") {
+		t.Fatalf("app: %+v", app)
+	}
+	if got["sidecar"].Recommendation != "collecting" || o.hurting(got["sidecar"]) {
+		t.Fatalf("sidecar should still be collecting: %+v", got["sidecar"])
+	}
+	if got["log"].Recommendation != "no CPU limit" {
+		t.Fatalf("log: %+v", got["log"])
+	}
+	if r := o.recommend(v1.ContainerStatus{LimitCores: 1, Periods: 500, ThrottledRatio: 0.5}); !strings.HasSuffix(r, "and set requests.cpu") {
+		t.Fatalf("a limit without a request should say to set one: %q", r)
+	}
+}
+
+func TestTrim(t *testing.T) {
+	now := time.Now()
+	ds := []delta{{at: now.Add(-20 * time.Minute)}, {at: now.Add(-5 * time.Minute)}, {at: now}}
+	if got := trim(ds, now.Add(-10*time.Minute)); len(got) != 2 {
+		t.Fatalf("want 2 deltas inside the window, got %d", len(got))
+	}
+}
+
+func TestWatched(t *testing.T) {
+	o := &operator{cfg: Config{Namespaces: []string{"a", "b"}, ExcludeNamespaces: []string{"b"}}}
+	if !o.watched("a") || o.watched("b") || o.watched("c") {
+		t.Fatal("include list or exclude list ignored")
+	}
+	if all := (&operator{}); !all.watched("anything") {
+		t.Fatal("empty include list must watch every namespace")
+	}
+}
