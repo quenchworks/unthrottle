@@ -2,7 +2,7 @@
 
 Shipped first, then what comes next in rough order. Each line is one change someone can pick up.
 
-## 1.4 (unreleased)
+## 1.4 (shipped 2026-12-14)
 
 - **Persisted window.** On start, and when a replica takes the Lease, the operator seeds each workload's window
   from its ThrottleReport when the report is younger than the window and no action falls inside it, so a restart
