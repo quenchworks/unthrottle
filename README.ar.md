@@ -62,6 +62,7 @@ kubectl annotate deploy/api unthrottle.quench-works.com/remove-cpu-limit=true
 | أين | ماذا |
 |---|---|
 | Prometheus | عدادات `unthrottle_cpu_*` لكل حاوية من كل agent، ومقاييس `unthrottle_workload_*` من الـ operator. `serviceMonitor.enabled=true` يجمع الاثنين. |
+| Grafana | القيمة `grafanaDashboard.enabled=true` تضيف ConfigMap للوحة يلتقطها sidecar الخاص بـ Grafana: أكثر الحاويات اختناقًا، ومدة التوقف لكل فترة مخنوقة، والاستهلاك مقابل الحد، وPSI. |
 | PrometheusRule | `prometheusRule.enabled=true` يضيف `CPULimitThrottling` و`UnthrottleAgentMissing`. |
 | Alertmanager | مع `operator.alertmanagerURL` يرسل الـ operator تنبيه `CPULimitThrottling` بنفسه، تنبيه لكل حاوية مخنوقة، ويُغلق عندما يتوقف الخنق. |
 | OpenTelemetry | `otlpEndpoint` يدفع المقاييس نفسها عبر OTLP/HTTP إلى collector. |

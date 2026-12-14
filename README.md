@@ -62,6 +62,7 @@ Without the annotation nothing is changed, and the report shows the exact JSON p
 | Where | What |
 |---|---|
 | Prometheus | `unthrottle_cpu_*` counters per container from each agent, `unthrottle_workload_*` gauges from the operator. `serviceMonitor.enabled=true` scrapes both. |
+| Grafana | `grafanaDashboard.enabled=true` ships a dashboard ConfigMap for the Grafana sidecar: the most throttled containers, stall per throttled period, usage against the limit and PSI. |
 | PrometheusRule | `prometheusRule.enabled=true` adds `CPULimitThrottling` and `UnthrottleAgentMissing`. |
 | Alertmanager | `operator.alertmanagerURL` makes the operator post `CPULimitThrottling` itself, one alert per throttled container, resolved when it stops. |
 | OpenTelemetry | `otlpEndpoint` pushes the same metrics over OTLP/HTTP to a collector. |

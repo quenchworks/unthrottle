@@ -8,6 +8,7 @@ Shipped first, then what comes next in rough order. Each line is one change some
 - VPA awareness: a workload a VerticalPodAutoscaler updates keeps its limit, and the ThrottleReport names the VPA (#7).
 - Dry-run diff: `status.proposedPatch` holds the exact JSON patch a workload would get if it opted in (#8).
 - Restore: the removed limit is kept in an annotation and `restore=true` puts it back and drops the opt-in (#9).
+- Grafana dashboard: `grafanaDashboard.enabled` ships it as a ConfigMap for the Grafana sidecar (#10).
 
 ## 1.1 (shipped 2026-12-14)
 
@@ -42,7 +43,6 @@ Shipped first, then what comes next in rough order. Each line is one change some
 - **cgroup v1.** Optional reader for `cpu,cpuacct` on Amazon Linux 2 and unconverted RHEL 8 nodes.
 - **Persisted window.** Seed the window from Prometheus on start so a restart does not forget 10 minutes.
 - **CLI report.** `unthrottle top` prints the most throttled workloads from the cluster, no install needed.
-- **Grafana dashboard** shipped as a ConfigMap with the chart.
 - **Policy export.** Generate a Kyverno or Gatekeeper policy that blocks new CPU limits on workloads
   unthrottle had to fix.
 - **Fix without a restart.** Where the cluster supports in-place pod resize, lift the limit on running pods through

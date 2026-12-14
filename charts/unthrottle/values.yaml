@@ -71,6 +71,15 @@ serviceMonitor:
   enabled: false
   interval: 30s
   labels: {}
+# Grafana dashboard as a ConfigMap for the Grafana sidecar: throttled share, stall per throttled period, usage
+# against the limit and PSI, per container.
+grafanaDashboard:
+  enabled: false
+  # Namespace the sidecar watches; default the release namespace.
+  namespace: ""
+  labels:
+    grafana_dashboard: "1"
+  annotations: {}
 prometheusRule:
   enabled: false
   labels: {}
