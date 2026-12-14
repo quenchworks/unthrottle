@@ -36,6 +36,17 @@ NAMESPACE   NAME             KIND         WORKLOAD   THROTTLED   RECOMMENDATION
 shop        deployment-api   Deployment   api        38%         remove limits.cpu, keep requests.cpu: api
 ```
 
+Para ver qué está limitado antes de instalar nada, el CLI muestrea los contadores de cAdvisor de cada kubelet a través del API server (necesita list sobre nodes y get sobre nodes/proxy):
+
+```bash
+unthrottle top --interval 10s
+```
+
+```
+NAMESPACE  POD                    CONTAINER  THROTTLED  PERIODS  LIMIT
+default    burn-6d8f5d579f-mlk2d  burn       100.0%     137      0.2
+```
+
 Otras formas de obtenerlo:
 
 ```bash
@@ -131,6 +142,7 @@ src/internal/agent       muestreador por nodo y servidor HTTP
 src/internal/cgroup      recorrido de cgroup v2 y v1, parser de cpu.stat
 src/internal/operator    ventana, juicio, informes, remediación
 src/internal/telemetry   texto Prometheus, OTLP/HTTP, Alertmanager
+src/internal/top         unthrottle top: muestreo de cAdvisor por el proxy de nodo
 charts/unthrottle        chart de Helm, CRD en crds/
 examples/                un Deployment estrangulado a propósito
 hack/                    aserciones e2e, contador de versiones de release

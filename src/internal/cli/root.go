@@ -35,7 +35,7 @@ func Execute(ctx context.Context) int {
 		},
 	}
 	root.PersistentFlags().String("log-level", env("LOG_LEVEL", "info"), "debug, info, warn or error")
-	root.AddCommand(agentCmd(), operatorCmd(), versionCmd())
+	root.AddCommand(agentCmd(), operatorCmd(), topCmd(), versionCmd())
 	if err := root.ExecuteContext(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		if _, ok := err.(usageError); ok {

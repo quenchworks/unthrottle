@@ -36,6 +36,17 @@ NAMESPACE   NAME             KIND         WORKLOAD   THROTTLED   RECOMMENDATION
 shop        deployment-api   Deployment   api        38%         remove limits.cpu, keep requests.cpu: api
 ```
 
+لمعرفة ما يتعرض للخنق قبل تثبيت أي شيء، يأخذ الـ CLI عينات من عدادات cAdvisor في كل kubelet عبر الـ API server (يحتاج صلاحية list على nodes وget على nodes/proxy):
+
+```bash
+unthrottle top --interval 10s
+```
+
+```
+NAMESPACE  POD                    CONTAINER  THROTTLED  PERIODS  LIMIT
+default    burn-6d8f5d579f-mlk2d  burn       100.0%     137      0.2
+```
+
 طرق أخرى للحصول عليه:
 
 ```bash
@@ -131,6 +142,7 @@ src/internal/agent       جامع العينات لكل عقدة وخادم HTTP
 src/internal/cgroup      المرور على cgroup v2 وv1 وقراءة cpu.stat
 src/internal/operator    النافذة والحكم والتقارير والإصلاح
 src/internal/telemetry   نص Prometheus وOTLP/HTTP وAlertmanager
+src/internal/top         أمر unthrottle top: عينات cAdvisor عبر وكيل العقدة
 charts/unthrottle        مخطط Helm، والـ CRD في crds/
 examples/                Deployment مخنوق عمدًا
 hack/                    فحوص e2e وعدّاد إصدارات

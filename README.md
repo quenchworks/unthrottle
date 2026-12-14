@@ -36,6 +36,17 @@ NAMESPACE   NAME             KIND         WORKLOAD   THROTTLED   RECOMMENDATION
 shop        deployment-api   Deployment   api        38%         remove limits.cpu, keep requests.cpu: api
 ```
 
+To see what is throttled before installing anything, the CLI samples every kubelet's cAdvisor counters through the API server (it needs list on nodes and get on nodes/proxy):
+
+```bash
+unthrottle top --interval 10s
+```
+
+```
+NAMESPACE  POD                    CONTAINER  THROTTLED  PERIODS  LIMIT
+default    burn-6d8f5d579f-mlk2d  burn       100.0%     137      0.2
+```
+
 Other ways to get it:
 
 ```bash
@@ -131,6 +142,7 @@ src/internal/agent       per-node sampler and HTTP server
 src/internal/cgroup      cgroup v2 and v1 walker, cpu.stat parser
 src/internal/operator    window, judgement, reports, remediation
 src/internal/telemetry   Prometheus text, OTLP/HTTP, Alertmanager
+src/internal/top         unthrottle top: cAdvisor sampling through the node proxy
 charts/unthrottle        Helm chart, CRD in crds/
 examples/                a deliberately throttled Deployment
 hack/                    e2e assertions, release version counter

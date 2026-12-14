@@ -10,6 +10,8 @@ Shipped first, then what comes next in rough order. Each line is one change some
   `restore` puts the first limit back.
 - **cgroup v1.** Amazon Linux 2 and unconverted RHEL 8 nodes: the agent reads the `cpu,cpuacct` controller
   (`throttled_time` and `cpuacct.usage`, both nanoseconds) under the same kubepods layout; PSI stays empty (#13).
+- **`unthrottle top`.** Lists the most throttled containers from every kubelet's cAdvisor counters through the
+  API server node proxy, two samples `--interval` apart; no install, only list nodes and get nodes/proxy (#14).
 
 ## 1.2 (shipped 2026-12-14)
 
@@ -53,7 +55,6 @@ Shipped first, then what comes next in rough order. Each line is one change some
 - **Burst-aware judgement.** Read `nr_bursts` and `burst_usec`; suggest `cpu.max.burst` where the kernel
   supports it instead of removing the limit.
 - **Persisted window.** Seed the window from Prometheus on start so a restart does not forget 10 minutes.
-- **CLI report.** `unthrottle top` prints the most throttled workloads from the cluster, no install needed.
 - **Policy export.** Generate a Kyverno or Gatekeeper policy that blocks new CPU limits on workloads
   unthrottle had to fix.
 - **Admission warning.** An optional validating webhook that returns a warning (never a denial) when a workload

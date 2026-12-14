@@ -11,7 +11,10 @@ import (
 	"github.com/quenchworks/unthrottle/src/internal/operator"
 )
 
-var errNoNode = errors.New("the agent needs its node name: --node or NODE_NAME")
+var (
+	errNoNode          = errors.New("the agent needs its node name: --node or NODE_NAME")
+	errInvalidTopFlags = errors.New("--interval and --limit must be positive")
+)
 
 func operatorCmd() *cobra.Command {
 	var c operator.Config
