@@ -2,7 +2,7 @@
 
 Shipped first, then what comes next in rough order. Each line is one change someone can pick up.
 
-## Unreleased
+## 1.2 (shipped 2026-12-14)
 
 - `operator.namespaceSelector`: watch only namespaces whose labels match, re-read every reconcile (#6).
 - VPA awareness: a workload a VerticalPodAutoscaler updates keeps its limit, and the ThrottleReport names the VPA (#7).
