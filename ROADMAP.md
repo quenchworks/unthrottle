@@ -15,6 +15,11 @@ Shipped first, then what comes next in rough order. Each line is one change some
 - Releases: `MAJOR.MINOR.YYYYMMDDNN` counter, Linux and macOS binaries, signed multi-arch image with SBOM and
   provenance, Helm chart on quench-common.
 
+## Unreleased
+
+- Stall per throttled period in every ThrottleReport, the recommendation and the
+  `unthrottle_workload_stall_per_throttled_period_seconds` metric (#3).
+
 ## Next
 
 - **Raise instead of remove.** `unthrottle.quench-works.com/mode: raise` lifts `limits.cpu` to the observed
@@ -25,8 +30,6 @@ Shipped first, then what comes next in rough order. Each line is one change some
 - **Burst-aware judgement.** Read `nr_bursts` and `burst_usec`; suggest `cpu.max.burst` where the kernel
   supports it instead of removing the limit.
 - **PSI.** Add `cpu.pressure` (some/full avg10) next to throttling, to show stalls that are not quota.
-- **Per-container latency hint.** Estimate the stall per period (`throttled_usec / nr_throttled`) and report it
-  in the ThrottleReport, the number that explains slow requests.
 - **cgroup v1.** Optional reader for `cpu,cpuacct` on Amazon Linux 2 and unconverted RHEL 8 nodes.
 - **Leader election.** A Lease so the operator can run two replicas.
 - **Persisted window.** Seed the window from Prometheus on start so a restart does not forget 10 minutes.

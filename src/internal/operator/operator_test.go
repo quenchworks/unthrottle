@@ -32,6 +32,13 @@ func TestSummarize(t *testing.T) {
 	if app.ThrottledRatio != 0.4 || app.Pods != 2 || app.ThrottledSeconds != 3 || app.UsageCores != 0.25 || !strings.HasPrefix(app.Recommendation, "throttled in 40%") {
 		t.Fatalf("app: %+v", app)
 	}
+	// 3 s throttled over 400 throttled periods: each one stalled the container 7.5 ms on average
+	if app.StallPerThrottledPeriodMs != 7.5 || !strings.Contains(app.Recommendation, "7.5 ms stall per throttled period") {
+		t.Fatalf("app stall per period: %+v", app)
+	}
+	if got["log"].StallPerThrottledPeriodMs != 0 {
+		t.Fatalf("no throttled periods means no stall: %+v", got["log"])
+	}
 	if got["sidecar"].Recommendation != "collecting" || o.hurting(got["sidecar"]) {
 		t.Fatalf("sidecar should still be collecting: %+v", got["sidecar"])
 	}

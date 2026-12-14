@@ -1,5 +1,5 @@
 // Package v1alpha1 is the unthrottle.quench-works.com/v1alpha1 API: the ThrottleReport the operator keeps per
-// workload. config/crd/bases holds its CustomResourceDefinition; keep the two in step.
+// workload. charts/unthrottle/crds holds its CustomResourceDefinition; keep the two in step.
 package v1alpha1
 
 import (
@@ -64,6 +64,9 @@ type ContainerStatus struct {
 	ThrottledPeriods uint64  `json:"throttledPeriods"`
 	ThrottledRatio   float64 `json:"throttledRatio"`
 	ThrottledSeconds float64 `json:"throttledSeconds"`
+	// StallPerThrottledPeriodMs is the average time a throttled period kept the container off the CPU, in
+	// milliseconds: the latency a request pays each time it hits the limit. 0 when nothing was throttled.
+	StallPerThrottledPeriodMs float64 `json:"stallPerThrottledPeriodMs"`
 	// UsageCores is CPU used over the window, summed across pods.
 	UsageCores     float64 `json:"usageCores"`
 	Recommendation string  `json:"recommendation"`

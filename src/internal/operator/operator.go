@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"sort"
@@ -205,6 +206,7 @@ func (o *operator) reconcile(ctx context.Context) error {
 			pts = append(pts,
 				telemetry.Point{Name: "unthrottle_workload_throttled_ratio", Help: "Share of runnable CFS periods throttled by the CPU limit over the window.", Value: c.ThrottledRatio, Attrs: attrs},
 				telemetry.Point{Name: "unthrottle_workload_throttled_seconds", Help: "Seconds throttled by the CPU limit over the window, all pods.", Value: c.ThrottledSeconds, Attrs: attrs},
+				telemetry.Point{Name: "unthrottle_workload_stall_per_throttled_period_seconds", Help: "Average time one throttled CFS period kept the container off the CPU over the window.", Value: c.StallPerThrottledPeriodMs / 1e3, Attrs: attrs},
 				telemetry.Point{Name: "unthrottle_workload_cpu_limit_cores", Help: "limits.cpu of the container in cores; 0 when unset.", Value: c.LimitCores, Attrs: attrs},
 				telemetry.Point{Name: "unthrottle_workload_cpu_usage_cores", Help: "Average CPU used per pod over the window, in cores.", Value: c.UsageCores / float64(max(c.Pods, 1)), Attrs: attrs})
 			if o.hurting(c) {
@@ -365,6 +367,9 @@ func (o *operator) summarize(wk workloadKey, ctrs map[string]*series) v1.Throttl
 		if cs.Periods > 0 {
 			cs.ThrottledRatio = float64(cs.ThrottledPeriods) / float64(cs.Periods)
 		}
+		if cs.ThrottledPeriods > 0 {
+			cs.StallPerThrottledPeriodMs = math.Round(cs.ThrottledSeconds*1e6/float64(cs.ThrottledPeriods)) / 1e3
+		}
 		if secs > 0 {
 			cs.UsageCores = float64(usage) / 1e6 / secs
 		}
@@ -400,7 +405,7 @@ func (o *operator) recommend(c v1.ContainerStatus) string {
 	case c.Periods < o.cfg.MinPeriods:
 		return "collecting"
 	case c.ThrottledRatio >= o.cfg.Threshold:
-		r := fmt.Sprintf("throttled in %.0f%% of CFS periods: remove limits.cpu", c.ThrottledRatio*100)
+		r := fmt.Sprintf("throttled in %.0f%% of CFS periods, %g ms stall per throttled period: remove limits.cpu", c.ThrottledRatio*100, c.StallPerThrottledPeriodMs)
 		if c.RequestCores == 0 {
 			r += " and set requests.cpu"
 		}
