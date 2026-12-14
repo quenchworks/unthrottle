@@ -110,6 +110,8 @@ type operator struct {
 
 	// selected holds the namespaces NamespaceSelector matched at the start of this reconcile.
 	selected map[string]bool
+	// removed holds the workloads whose limits the operator removed, the only ones restore has to check.
+	removed map[workloadKey]bool
 }
 
 // Run serves /metrics and /healthz and reconciles every Interval until ctx ends. With LeaderElect it reconciles
@@ -124,7 +126,7 @@ func Run(ctx context.Context, cfg Config, kube kubernetes.Interface, dyn dynamic
 	o := &operator{
 		cfg: cfg, kube: kube, dyn: dyn, http: &http.Client{Timeout: 5 * time.Second},
 		prev: map[string]report.Container{}, prevAt: map[string]time.Time{},
-		windows: map[workloadKey]map[string]*series{}, rsOwner: map[string]string{}, start: time.Now(), throttled: map[workloadKey]bool{},
+		windows: map[workloadKey]map[string]*series{}, rsOwner: map[string]string{}, start: time.Now(), throttled: map[workloadKey]bool{}, removed: map[workloadKey]bool{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/metrics", o.serveMetrics)
@@ -251,6 +253,16 @@ func (o *operator) reconcile(ctx context.Context) error {
 			o.throttled[wk] = len(hurt) > 0
 			if len(hurt) > 0 {
 				o.event(ctx, wk, corev1.EventTypeWarning, "CPUThrottled", fmt.Sprintf("%s: %s", strings.Join(hurt, ", "), st.Recommendation))
+			}
+		}
+		if o.removed[wk] {
+			if msg, err := o.restore(ctx, wk); err != nil {
+				slog.Warn("restore", "workload", wk, "err", err)
+			} else if msg != "" {
+				st.LastAction = &v1.Action{Time: now.UTC().Format(time.RFC3339), Message: msg}
+				slog.Info("restored", "workload", wk, "action", msg)
+				o.event(ctx, wk, corev1.EventTypeNormal, "CPULimitRestored", msg)
+				hurt = nil
 			}
 		}
 		var vpa string
@@ -543,6 +555,8 @@ func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.Throttle
 	}
 	var ops []op
 	var done []string
+	kept := map[string]any{}
+	_ = json.Unmarshal([]byte(obj.GetAnnotations()[v1.RemovedCPULimitsAnnotation]), &kept)
 	for i, raw := range ctrs {
 		c, _ := raw.(map[string]any)
 		name, _ := c["name"].(string)
@@ -563,18 +577,83 @@ func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.Throttle
 		}
 		ops = append(ops, op{Op: "remove", Path: base + "/limits/cpu"})
 		done = append(done, fmt.Sprintf("%s (limit %v)", name, limit))
+		kept[name] = limit
 	}
 	if len(ops) == 0 {
 		return "", "", nil
 	}
-	b, _ := json.Marshal(ops)
+	b, _ := json.Marshal(kept)
+	ops = append(ops, op{Op: "add", Path: annotationPath(v1.RemovedCPULimitsAnnotation), Value: string(b)})
+	b, _ = json.Marshal(ops)
 	if obj.GetAnnotations()[v1.RemoveCPULimitAnnotation] != "true" {
 		return "", string(b), nil
 	}
 	if _, err := o.dyn.Resource(workloadGVR[wk.Kind]).Namespace(wk.Namespace).Patch(ctx, wk.Name, types.JSONPatchType, b, metav1.PatchOptions{}); err != nil {
 		return "", "", fmt.Errorf("patch %s/%s: %w", wk.Kind, wk.Name, err)
 	}
+	o.removed[wk] = true
 	return "removed limits.cpu from " + strings.Join(done, ", "), "", nil
+}
+
+// restore puts back the limits remediate removed once the workload carries restore=true, and drops the opt-in
+// and bookkeeping annotations with it.
+func (o *operator) restore(ctx context.Context, wk workloadKey) (string, error) {
+	rc := o.dyn.Resource(workloadGVR[wk.Kind]).Namespace(wk.Namespace)
+	obj, err := rc.Get(ctx, wk.Name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		delete(o.removed, wk)
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	ann := obj.GetAnnotations()
+	if ann[v1.RestoreAnnotation] != "true" {
+		return "", nil
+	}
+	var kept map[string]any
+	_ = json.Unmarshal([]byte(ann[v1.RemovedCPULimitsAnnotation]), &kept)
+	type op struct {
+		Op    string `json:"op"`
+		Path  string `json:"path"`
+		Value any    `json:"value,omitempty"`
+	}
+	var ops []op
+	var done []string
+	ctrs, _, _ := unstructured.NestedSlice(obj.Object, "spec", "template", "spec", "containers")
+	for i, raw := range ctrs {
+		c, _ := raw.(map[string]any)
+		name, _ := c["name"].(string)
+		limit, ok := kept[name]
+		if !ok {
+			continue
+		}
+		base := fmt.Sprintf("/spec/template/spec/containers/%d/resources", i)
+		if _, has, _ := unstructured.NestedMap(c, "resources", "limits"); has {
+			ops = append(ops, op{Op: "add", Path: base + "/limits/cpu", Value: limit})
+		} else {
+			ops = append(ops, op{Op: "add", Path: base + "/limits", Value: map[string]any{"cpu": limit}})
+		}
+		done = append(done, fmt.Sprintf("%s (%v)", name, limit))
+	}
+	for _, k := range []string{v1.RestoreAnnotation, v1.RemovedCPULimitsAnnotation, v1.RemoveCPULimitAnnotation} {
+		if _, ok := ann[k]; ok {
+			ops = append(ops, op{Op: "remove", Path: annotationPath(k)})
+		}
+	}
+	b, _ := json.Marshal(ops)
+	if _, err := rc.Patch(ctx, wk.Name, types.JSONPatchType, b, metav1.PatchOptions{}); err != nil {
+		return "", fmt.Errorf("patch %s/%s: %w", wk.Kind, wk.Name, err)
+	}
+	delete(o.removed, wk)
+	if len(done) == 0 {
+		return "restore: no recorded limit to put back, opt-in removed", nil
+	}
+	return "restored limits.cpu on " + strings.Join(done, ", "), nil
+}
+
+// annotationPath is the JSON pointer to an annotation; "/" in the key is escaped as "~1".
+func annotationPath(key string) string {
+	return "/metadata/annotations/" + strings.NewReplacer("~", "~0", "/", "~1").Replace(key)
 }
 
 // vpaFor names the VerticalPodAutoscaler that updates wk's pods, or "" when none does. A VPA in Off or Initial
@@ -645,6 +724,9 @@ func (o *operator) writeReport(ctx context.Context, wk workloadKey, st v1.Thrott
 		if prev, ok, _ := unstructured.NestedMap(cur.Object, "status", "lastAction"); ok {
 			st.LastAction = &v1.Action{Time: fmt.Sprint(prev["time"]), Message: fmt.Sprint(prev["message"])}
 		}
+	}
+	if st.LastAction != nil && strings.HasPrefix(st.LastAction.Message, "removed limits.cpu") {
+		o.removed[wk] = true // after a restart the report is the only record of what was removed
 	}
 	b, _ := json.Marshal(st)
 	var m map[string]any

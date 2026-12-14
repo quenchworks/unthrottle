@@ -34,7 +34,7 @@ func TestRemediate(t *testing.T) {
 	st := v1.ThrottleReportStatus{Containers: []v1.ContainerStatus{{Name: "app", LimitCores: 0.5, Periods: 1000, ThrottledRatio: 0.5}}}
 	for _, annotated := range []bool{false, true} {
 		dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), deployment(annotated))
-		o := &operator{cfg: Config{Threshold: 0.05, MinPeriods: 100}, dyn: dyn}
+		o := &operator{cfg: Config{Threshold: 0.05, MinPeriods: 100}, dyn: dyn, removed: map[workloadKey]bool{}}
 		msg, proposed, err := o.remediate(context.Background(), wk, st)
 		if err != nil {
 			t.Fatal(err)
@@ -52,5 +52,40 @@ func TestRemediate(t *testing.T) {
 		if proposed != "" || limited || req != "500m" || !strings.HasPrefix(msg, "removed limits.cpu from app") {
 			t.Fatalf("opted in: msg=%q proposed=%q limited=%v request=%q", msg, proposed, limited, req)
 		}
+	}
+}
+
+// Remediation records the removed limit; restore=true puts it back and drops the opt-in, so the next
+// throttled interval does not take it away again.
+func TestRestore(t *testing.T) {
+	wk := workloadKey{Namespace: "ns", Kind: "Deployment", Name: "web"}
+	st := v1.ThrottleReportStatus{Containers: []v1.ContainerStatus{{Name: "app", LimitCores: 0.5, Periods: 1000, ThrottledRatio: 0.5}}}
+	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), deployment(true))
+	o := &operator{cfg: Config{Threshold: 0.05, MinPeriods: 100}, dyn: dyn, removed: map[workloadKey]bool{}}
+	if _, _, err := o.remediate(context.Background(), wk, st); err != nil {
+		t.Fatal(err)
+	}
+	if msg, err := o.restore(context.Background(), wk); err != nil || msg != "" {
+		t.Fatalf("restore without the annotation: %q %v", msg, err)
+	}
+	rc := dyn.Resource(workloadGVR["Deployment"]).Namespace("ns")
+	d, _ := rc.Get(context.Background(), "web", metav1.GetOptions{})
+	a := d.GetAnnotations()
+	a[v1.RestoreAnnotation] = "true"
+	d.SetAnnotations(a)
+	if _, err := rc.Update(context.Background(), d, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	msg, err := o.restore(context.Background(), wk)
+	if err != nil || msg != "restored limits.cpu on app (500m)" {
+		t.Fatalf("restore: %q %v", msg, err)
+	}
+	d, _ = rc.Get(context.Background(), "web", metav1.GetOptions{})
+	ctr := d.Object["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)
+	if lim, _, _ := unstructured.NestedString(ctr, "resources", "limits", "cpu"); lim != "500m" {
+		t.Fatalf("limit not back: %q", lim)
+	}
+	if len(d.GetAnnotations()) != 0 || o.removed[wk] {
+		t.Fatalf("annotations left: %v, still tracked: %v", d.GetAnnotations(), o.removed[wk])
 	}
 }

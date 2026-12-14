@@ -14,6 +14,14 @@ const Group = "unthrottle.quench-works.com"
 // containers the operator finds throttled.
 const RemoveCPULimitAnnotation = Group + "/remove-cpu-limit"
 
+// RemovedCPULimitsAnnotation is where the operator keeps the limits it removed, as a JSON map of container name
+// to limit, so a restore can put them back.
+const RemovedCPULimitsAnnotation = Group + "/removed-cpu-limits"
+
+// RestoreAnnotation set to "true" on a workload the operator changed puts the removed limits back and drops the
+// opt-in, so the operator leaves it alone afterwards.
+const RestoreAnnotation = Group + "/restore"
+
 // KindLabel on a ThrottleReport names the kind of workload it covers.
 const KindLabel = Group + "/kind"
 

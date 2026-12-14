@@ -53,6 +53,8 @@ docker pull ghcr.io/quenchworks/unthrottle:<version>                         # �
 kubectl annotate deploy/api unthrottle.quench-works.com/remove-cpu-limit=true
 ```
 
+يُحفظ الحد المُزال في الـ annotation المسماة `unthrottle.quench-works.com/removed-cpu-limits`. وللتراجع: `kubectl annotate deploy/api unthrottle.quench-works.com/restore=true`، فيعود الحد وتُزال الموافقة ويسجّل حدث `CPULimitRestored` ذلك.
+
 بدون الـ annotation لا يتغير شيء، ويعرض التقرير الـ JSON patch الذي كان سيطبّقه بالضبط: `kubectl -n shop get throttlereport deployment-api -o jsonpath='{.status.proposedPatch}'`. القيمة `operator.remediate=false` تسحب صلاحية التعديل بالكامل. وحمل العمل الذي يحدّث VerticalPodAutoscaler حاوياته (بأي وضع عدا `Off` أو `Initial`) يبقى كما هو حتى مع الـ annotation، ويذكر ThrottleReport اسم الـ VPA.
 
 ## القياس عن بعد
