@@ -25,7 +25,6 @@ import (
 	"github.com/quenchworks/unthrottle/src/internal/telemetry"
 )
 
-// Config is read from flags in main.
 type Config struct {
 	Node       string
 	CgroupRoot string

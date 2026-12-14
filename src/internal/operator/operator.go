@@ -49,7 +49,6 @@ var errGuaranteed = errors.New("Guaranteed QoS with whole-core CPU: without limi
 
 var vpaGVR = schema.GroupVersionResource{Group: "autoscaling.k8s.io", Version: "v1", Resource: "verticalpodautoscalers"}
 
-// Config is read from flags in main.
 type Config struct {
 	AgentNamespace string
 	AgentSelector  string
@@ -490,7 +489,6 @@ func (o *operator) summarize(wk workloadKey, ctrs map[string]*series) v1.Throttl
 	return st
 }
 
-// containerPoints is the operator's gauges for one container of a workload.
 func containerPoints(wk workloadKey, c v1.ContainerStatus) []telemetry.Point {
 	attrs := map[string]string{"namespace": wk.Namespace, "kind": wk.Kind, "name": wk.Name, "container": c.Name}
 	return []telemetry.Point{

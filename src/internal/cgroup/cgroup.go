@@ -18,7 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Stat is one container's cumulative CPU counters plus its CFS quota.
+// Stat is one container's cumulative CPU counters.
 type Stat struct {
 	PodUID      string
 	ContainerID string
@@ -99,7 +99,6 @@ func walk(dir, uid string, out *[]Stat, buf *[1024]byte) error {
 	return nil
 }
 
-// dirs lists the child cgroups of dir.
 func dirs(dir string) ([]string, error) {
 	d, names, err := list(dir)
 	if d != nil {

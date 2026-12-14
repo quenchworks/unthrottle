@@ -78,7 +78,6 @@ func OTLP(ctx context.Context, endpoint, service, version string, start time.Tim
 	return post(ctx, strings.TrimRight(endpoint, "/")+"/v1/metrics", payload)
 }
 
-// Alert is one Alertmanager alert.
 type Alert struct {
 	Labels      map[string]string `json:"labels"`
 	Annotations map[string]string `json:"annotations,omitempty"`

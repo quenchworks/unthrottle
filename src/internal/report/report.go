@@ -21,13 +21,12 @@ type Container struct {
 	OwnerKind string `json:"ownerKind,omitempty"`
 	OwnerName string `json:"ownerName,omitempty"`
 	// From the pod spec, in cores; 0 when unset.
-	RequestCores float64 `json:"requestCores"`
-	LimitCores   float64 `json:"limitCores"`
-	// From the cgroup.
-	UsageUsec     uint64 `json:"usageUsec"`
-	Periods       uint64 `json:"periods"`
-	Throttled     uint64 `json:"throttled"`
-	ThrottledUsec uint64 `json:"throttledUsec"`
+	RequestCores  float64 `json:"requestCores"`
+	LimitCores    float64 `json:"limitCores"`
+	UsageUsec     uint64  `json:"usageUsec"`
+	Periods       uint64  `json:"periods"`
+	Throttled     uint64  `json:"throttled"`
+	ThrottledUsec uint64  `json:"throttledUsec"`
 	// From cpu.pressure; 0 when the node runs with PSI off.
 	PressureSomeUsec uint64 `json:"pressureSomeUsec,omitempty"`
 	PressureFullUsec uint64 `json:"pressureFullUsec,omitempty"`

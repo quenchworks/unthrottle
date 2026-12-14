@@ -25,7 +25,6 @@ const RestoreAnnotation = Group + "/restore"
 // KindLabel on a ThrottleReport names the kind of workload it covers.
 const KindLabel = Group + "/kind"
 
-// GroupVersion is unthrottle.quench-works.com/v1alpha1.
 var GroupVersion = schema.GroupVersion{Group: Group, Version: "v1alpha1"}
 
 // ThrottleReportResource is the plural resource the dynamic client addresses.
