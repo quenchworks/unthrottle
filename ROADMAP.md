@@ -39,7 +39,9 @@ Shipped first, then what comes next in rough order. Each line is one change some
 ## Next
 
 - **Raise instead of remove.** `unthrottle.quench-works.com/mode: raise` lifts `limits.cpu` to the observed
-  p99 usage plus headroom, for teams that must keep a limit.
+  p99 usage plus headroom, for teams that must keep a limit. On running pods this can go through the pod
+  `resize` subresource (stable in Kubernetes 1.35) so it lands before the next rollout; removing a limit cannot,
+  because resize only changes values and never drops a limit or changes the QoS class.
 - **Burst-aware judgement.** Read `nr_bursts` and `burst_usec`; suggest `cpu.max.burst` where the kernel
   supports it instead of removing the limit.
 - **cgroup v1.** Optional reader for `cpu,cpuacct` on Amazon Linux 2 and unconverted RHEL 8 nodes.
@@ -47,7 +49,5 @@ Shipped first, then what comes next in rough order. Each line is one change some
 - **CLI report.** `unthrottle top` prints the most throttled workloads from the cluster, no install needed.
 - **Policy export.** Generate a Kyverno or Gatekeeper policy that blocks new CPU limits on workloads
   unthrottle had to fix.
-- **Fix without a restart.** Where the cluster supports in-place pod resize, lift the limit on running pods through
-  the `resize` subresource as well as the workload template, so the fix lands before the next rollout.
 - **Admission warning.** An optional validating webhook that returns a warning (never a denial) when a workload
   sets `limits.cpu` below the p99 usage unthrottle has seen for it.
