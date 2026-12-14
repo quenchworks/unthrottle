@@ -42,6 +42,10 @@ rules:
   - apiGroups: [batch]
     resources: [jobs]
     verbs: [get]
+  # Reads VerticalPodAutoscalers so it never removes a limit a VPA in Auto or Recreate mode manages.
+  - apiGroups: [autoscaling.k8s.io]
+    resources: [verticalpodautoscalers]
+    verbs: [list]
   - apiGroups: [""]
     resources: [events]
     verbs: [create]

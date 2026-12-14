@@ -5,6 +5,7 @@ Shipped first, then what comes next in rough order. Each line is one change some
 ## Unreleased
 
 - `operator.namespaceSelector`: watch only namespaces whose labels match, re-read every reconcile (#6).
+- VPA awareness: a workload a VerticalPodAutoscaler updates keeps its limit, and the ThrottleReport names the VPA (#7).
 
 ## 1.1 (shipped 2026-12-14)
 
@@ -47,8 +48,6 @@ Shipped first, then what comes next in rough order. Each line is one change some
   unthrottle had to fix.
 - **Fix without a restart.** Where the cluster supports in-place pod resize, lift the limit on running pods through
   the `resize` subresource as well as the workload template, so the fix lands before the next rollout.
-- **Stay out of a VPA's way.** Skip, or only report on, workloads whose CPU a VerticalPodAutoscaler in `Auto` or
-  `Recreate` mode controls, so the two never fight over `limits.cpu`; name the VPA in the ThrottleReport.
 - **Admission warning.** An optional validating webhook that returns a warning (never a denial) when a workload
   sets `limits.cpu` below the p99 usage unthrottle has seen for it.
 - **CPU Manager awareness.** Recognise Guaranteed pods pinned to whole CPUs by the static CPU Manager policy, where

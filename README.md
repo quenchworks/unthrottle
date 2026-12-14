@@ -53,7 +53,7 @@ Let unthrottle fix a workload by annotating it. It removes `limits.cpu` from the
 kubectl annotate deploy/api unthrottle.quench-works.com/remove-cpu-limit=true
 ```
 
-Without the annotation nothing is changed. `operator.remediate=false` takes the patch permission away entirely.
+Without the annotation nothing is changed. `operator.remediate=false` takes the patch permission away entirely. A workload whose pods a VerticalPodAutoscaler updates (any mode but `Off` or `Initial`) is left alone even when annotated, and its ThrottleReport names the VPA.
 
 ## Telemetry
 

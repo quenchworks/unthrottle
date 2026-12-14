@@ -53,7 +53,7 @@ Para que unthrottle arregle una carga de trabajo, anótala. Quita `limits.cpu` s
 kubectl annotate deploy/api unthrottle.quench-works.com/remove-cpu-limit=true
 ```
 
-Sin la anotación no se cambia nada. `operator.remediate=false` retira por completo el permiso de patch.
+Sin la anotación no se cambia nada. `operator.remediate=false` retira por completo el permiso de patch. Una carga cuyos pods actualiza un VerticalPodAutoscaler (en cualquier modo salvo `Off` o `Initial`) no se toca aunque esté anotada, y su ThrottleReport nombra el VPA.
 
 ## Telemetría
 

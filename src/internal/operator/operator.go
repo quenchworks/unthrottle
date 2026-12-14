@@ -43,6 +43,8 @@ var workloadGVR = map[string]schema.GroupVersionResource{
 	"Pod":         {Group: "", Version: "v1", Resource: "pods"},
 }
 
+var vpaGVR = schema.GroupVersionResource{Group: "autoscaling.k8s.io", Version: "v1", Resource: "verticalpodautoscalers"}
+
 // Config is read from flags in main.
 type Config struct {
 	AgentNamespace string
@@ -226,6 +228,7 @@ func (o *operator) reconcile(ctx context.Context) error {
 	}
 	var pts []telemetry.Point
 	var alerts []telemetry.Alert
+	vpas := map[string][]unstructured.Unstructured{} // per namespace, listed at most once per reconcile
 	for wk, ctrs := range o.windows {
 		var keep bool
 		for _, s := range ctrs {
@@ -250,7 +253,13 @@ func (o *operator) reconcile(ctx context.Context) error {
 				o.event(ctx, wk, corev1.EventTypeWarning, "CPUThrottled", fmt.Sprintf("%s: %s", strings.Join(hurt, ", "), st.Recommendation))
 			}
 		}
-		if msg, err := o.remediate(ctx, wk, st); err != nil {
+		var vpa string
+		if len(hurt) > 0 {
+			vpa = o.vpaFor(ctx, wk, vpas)
+		}
+		if vpa != "" {
+			st.Recommendation += "; VerticalPodAutoscaler " + vpa + " controls its CPU, limits.cpu left alone"
+		} else if msg, err := o.remediate(ctx, wk, st); err != nil {
 			slog.Warn("remediate", "workload", wk, "err", err)
 		} else if msg != "" {
 			st.LastAction = &v1.Action{Time: now.UTC().Format(time.RFC3339), Message: msg}
@@ -561,6 +570,30 @@ func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.Throttle
 		return "", fmt.Errorf("patch %s/%s: %w", wk.Kind, wk.Name, err)
 	}
 	return "removed limits.cpu from " + strings.Join(done, ", "), nil
+}
+
+// vpaFor names the VerticalPodAutoscaler that updates wk's pods, or "" when none does. A VPA in Off or Initial
+// mode only recommends, so it does not count. Without the VPA CRD, or without RBAC to list it, there is none.
+// ponytail: a containerPolicy that excludes one container still counts for the whole workload.
+func (o *operator) vpaFor(ctx context.Context, wk workloadKey, cache map[string][]unstructured.Unstructured) string {
+	items, ok := cache[wk.Namespace]
+	if !ok {
+		if l, err := o.dyn.Resource(vpaGVR).Namespace(wk.Namespace).List(ctx, metav1.ListOptions{}); err == nil {
+			items = l.Items
+		} else if !apierrors.IsNotFound(err) && !apierrors.IsForbidden(err) {
+			slog.Debug("list VerticalPodAutoscalers", "namespace", wk.Namespace, "err", err)
+		}
+		cache[wk.Namespace] = items
+	}
+	for _, v := range items {
+		kind, _, _ := unstructured.NestedString(v.Object, "spec", "targetRef", "kind")
+		name, _, _ := unstructured.NestedString(v.Object, "spec", "targetRef", "name")
+		mode, _, _ := unstructured.NestedString(v.Object, "spec", "updatePolicy", "updateMode")
+		if kind == wk.Kind && name == wk.Name && mode != "Off" && mode != "Initial" {
+			return v.GetName()
+		}
+	}
+	return ""
 }
 
 func contains(xs []string, x string) bool {
