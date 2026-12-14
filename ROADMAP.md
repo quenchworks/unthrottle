@@ -2,7 +2,15 @@
 
 Shipped first, then what comes next in rough order. Each line is one change someone can pick up.
 
-## 1.3 (unreleased)
+## 1.4 (unreleased)
+
+- **Persisted window.** On start, and when a replica takes the Lease, the operator seeds each workload's window
+  from its ThrottleReport when the report is younger than the window and no action falls inside it, so a restart
+  judges at once instead of after 10 minutes. The report already holds the totals; no Prometheus needed (#16).
+- Fix: a workload deleted while its pods drained out of the window logged a remediate warning every interval and
+  got an ownerless ThrottleReport that nothing cleaned up. The window is dropped and no report is written.
+
+## 1.3 (shipped 2026-12-14)
 
 - **Raise instead of remove.** `unthrottle.quench-works.com/raise-cpu-limit: "true"` multiplies `limits.cpu` by
   `--raise-factor` (1.5) each time a judgement still finds the container throttled, then starts that workload's
@@ -53,11 +61,11 @@ Shipped first, then what comes next in rough order. Each line is one change some
 
 ## Next
 
-- **Raise on running pods.** Apply raise-cpu-limit steps through the pod `resize` subresource (stable in
-  Kubernetes 1.35) so they land before the next rollout. Removing a limit cannot go this way: resize only changes
-  values and never drops a limit or changes the QoS class.
-- **Burst-aware judgement.** Read `nr_bursts` and `burst_usec`; suggest `cpu.max.burst` where the kernel
-  supports it instead of removing the limit.
-- **Persisted window.** Seed the window from Prometheus on start so a restart does not forget 10 minutes.
+- **Raise on running pods.** Patching the Deployment template already rolls the pods, so a `resize` would only
+  help workloads whose template cannot change: bare pods and Job pods, which today get a report only. Apply
+  raise-cpu-limit steps to those through the pod `resize` subresource (stable in Kubernetes 1.35). Removing a
+  limit cannot go this way: resize never drops a limit or changes the QoS class.
+- **Burst-aware judgement.** Read `nr_bursts` and `burst_usec`. Kubernetes has no field for `cpu.max.burst` yet,
+  so this waits for a KEP that lets a pod ask for burst; until then the counters would always read zero.
 - **Admission warning.** An optional validating webhook that returns a warning (never a denial) when a workload
   sets `limits.cpu` below the p99 usage unthrottle has seen for it.

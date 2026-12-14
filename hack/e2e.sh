@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Waits for the operator to report the sample Deployment as throttled and remove its CPU limit, then for a second
-# one opted into raising to get 1.5 times its limit and, on restore, the old limit back.
+# one opted into raising to get 1.5 times its limit and, on restore, the old limit back. Last, a restarted
+# operator has to seed its window from the report-only workload's ThrottleReport.
 set -euo pipefail
 deadline=$((SECONDS + ${E2E_TIMEOUT:-600}))
 ns=unthrottle-system
@@ -22,6 +23,8 @@ diag() {
 fail() { echo "$1"; diag; exit 1; }
 limit() { kubectl get deploy "$1" -o jsonpath='{.spec.template.spec.containers[0].resources.limits.cpu}'; }
 sed -e 's/name: burn$/name: burn-raise/' -e 's/app: burn }/app: burn-raise }/g' -e 's|remove-cpu-limit: "true"|raise-cpu-limit: "true"|' \
+  examples/throttled-deployment.yaml | kubectl apply -f -
+sed -e 's/name: burn$/name: burn-watch/' -e 's/app: burn }/app: burn-watch }/g' -e '/remove-cpu-limit: "true"/d' \
   examples/throttled-deployment.yaml | kubectl apply -f -
 # Throttled shows in the recommendation only until the operator acts, which can fall between two polls; lastAction
 # records the removal that only a throttled judgement triggers, so either one proves the judgement.
@@ -59,4 +62,13 @@ until [[ "$(limit burn-raise)" == 200m ]]; do
   ((SECONDS < deadline)) || { kubectl get deploy burn-raise -o yaml; fail "restore did not put 200m back"; }
   sleep 10
 done
-echo "e2e ok: report written, events recorded, limits.cpu removed (requests.cpu=200m), raised 200m to $raised and restored"
+# burn-watch is report-only, so its report is the one a restarted operator can seed its window from
+kubectl -n $ns rollout restart deploy -l app.kubernetes.io/component=operator
+kubectl -n $ns rollout status deploy -l app.kubernetes.io/component=operator --timeout=120s
+oplogs() { kubectl -n $ns logs -l app.kubernetes.io/component=operator --tail=-1; }
+until grep -q '"msg":"seeded window","workloads":[1-9]' <<<"$(oplogs)"; do
+  ((SECONDS < deadline)) || fail "restarted operator did not seed its window from ThrottleReports"
+  sleep 5
+done
+! grep -q 'seed window from ThrottleReports' <<<"$(oplogs)" || fail "seed failed"
+echo "e2e ok: report written, events recorded, limits.cpu removed (requests.cpu=200m), raised 200m to $raised and restored, window seeded after a restart"

@@ -6,7 +6,12 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+
+	v1 "github.com/quenchworks/unthrottle/src/api/v1alpha1"
 )
 
 // With --leader-elect the operator only reconciles once it holds the Lease, and gives it up on shutdown so the
@@ -18,7 +23,8 @@ func TestLeaderElection(t *testing.T) {
 	cfg := Config{Listen: "127.0.0.1:0", Interval: time.Hour, Window: time.Minute, Threshold: 0.05,
 		AgentNamespace: "ut", AgentSelector: "x", LeaderElect: true, LeaseNamespace: "ut", LeaseName: "unthrottle-operator", Identity: "pod-a"}
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, cfg, kube, nil) }()
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{v1.ThrottleReportResource: "ThrottleReportList"})
+	go func() { done <- Run(ctx, cfg, kube, dyn) }()
 	for {
 		l, err := kube.CoordinationV1().Leases("ut").Get(ctx, "unthrottle-operator", metav1.GetOptions{})
 		if err == nil && l.Spec.HolderIdentity != nil && *l.Spec.HolderIdentity == "pod-a" {

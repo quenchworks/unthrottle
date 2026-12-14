@@ -51,7 +51,7 @@ rules:
     verbs: [create]
   - apiGroups: [unthrottle.quench-works.com]
     resources: [throttlereports]
-    verbs: [get, create, update]
+    verbs: [get, list, create, update]
   - apiGroups: [unthrottle.quench-works.com]
     resources: [throttlereports/status]
     verbs: [update]

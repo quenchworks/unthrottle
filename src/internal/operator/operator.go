@@ -178,6 +178,9 @@ func Run(ctx context.Context, cfg Config, kube kubernetes.Interface, dyn dynamic
 }
 
 func (o *operator) loop(ctx context.Context) {
+	if err := o.seed(ctx); err != nil {
+		slog.Warn("seed window from ThrottleReports", "err", err)
+	}
 	t := time.NewTicker(o.cfg.Interval)
 	defer t.Stop()
 	for {
@@ -190,6 +193,54 @@ func (o *operator) loop(ctx context.Context) {
 		case <-t.C:
 		}
 	}
+}
+
+// seed starts each workload's window from its ThrottleReport, so a restart or a new leader judges on the
+// history the last one saw instead of waiting a whole window. Reports older than the window are skipped, and so
+// are reports whose last action is inside it: their numbers predate the change.
+func (o *operator) seed(ctx context.Context) error {
+	if err := o.selectNamespaces(ctx); err != nil {
+		return err
+	}
+	list, err := o.dyn.Resource(v1.ThrottleReportResource).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	var seeded int
+	for _, item := range list.Items {
+		var st v1.ThrottleReportStatus
+		raw, _, _ := unstructured.NestedMap(item.Object, "status")
+		b, _ := json.Marshal(raw)
+		if json.Unmarshal(b, &st) != nil || !o.watched(item.GetNamespace()) {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, st.Updated)
+		if err != nil || now.Sub(at) >= o.cfg.Window {
+			continue
+		}
+		if st.LastAction != nil {
+			if acted, err := time.Parse(time.RFC3339, st.LastAction.Time); err == nil && now.Sub(acted) < o.cfg.Window {
+				continue
+			}
+		}
+		wk := workloadKey{item.GetNamespace(), st.Workload.Kind, st.Workload.Name}
+		if o.windows[wk] != nil {
+			continue
+		}
+		for _, c := range st.Containers {
+			// ponytail: one delta per container ages out whole at updated+window, not sample by sample.
+			secs := o.cfg.Window.Seconds() * float64(max(c.Pods, 1))
+			o.add(wk, report.Container{Container: c.Name, RequestCores: c.RequestCores, LimitCores: c.LimitCores}, delta{
+				at: at, periods: c.Periods, throttled: c.ThrottledPeriods, throttledUs: uint64(c.ThrottledSeconds * 1e6),
+				usageUs: uint64(c.UsageCores * secs * 1e6), someUs: uint64(c.CPUPressureSome * secs * 1e6),
+				fullUs: uint64(c.CPUPressureFull * secs * 1e6), seconds: secs,
+			})
+		}
+		seeded++
+	}
+	slog.Info("seeded window", "workloads", seeded, "reports", len(list.Items))
+	return nil
 }
 
 func (o *operator) reconcile(ctx context.Context) error {
@@ -281,6 +332,11 @@ func (o *operator) reconcile(ctx context.Context) error {
 			st.ProposedPatch = proposed
 			if errors.Is(err, errGuaranteed) {
 				st.Recommendation += "; " + err.Error()
+			} else if apierrors.IsNotFound(err) {
+				// deleted: its pods are still terminating or draining out of the window
+				delete(o.windows, wk)
+				delete(o.throttled, wk)
+				continue
 			} else if err != nil {
 				slog.Warn("remediate", "workload", wk, "err", err)
 			} else if msg != "" {
@@ -421,7 +477,9 @@ func (o *operator) add(wk workloadKey, c report.Container, d delta) {
 		ctrs[c.Container] = s
 	}
 	s.request, s.limit = c.RequestCores, c.LimitCores
-	s.pods[c.Pod] = true
+	if c.Pod != "" {
+		s.pods[c.Pod] = true
+	}
 	s.deltas = append(s.deltas, d)
 }
 
@@ -782,7 +840,11 @@ func (o *operator) writeReport(ctx context.Context, wk workloadKey, st v1.Thrott
 				"labels": map[string]any{v1.KindLabel: wk.Kind},
 			},
 		}}
-		if w, err := o.dyn.Resource(workloadGVR[wk.Kind]).Namespace(wk.Namespace).Get(ctx, wk.Name, metav1.GetOptions{}); err == nil {
+		w, err := o.dyn.Resource(workloadGVR[wk.Kind]).Namespace(wk.Namespace).Get(ctx, wk.Name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return nil // an ownerless report for a deleted workload would never be cleaned up
+		}
+		if err == nil {
 			// owned by the workload, so the report goes when the workload does
 			obj.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: w.GetAPIVersion(), Kind: w.GetKind(), Name: w.GetName(), UID: w.GetUID()}})
 		}
