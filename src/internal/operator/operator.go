@@ -67,7 +67,7 @@ type workloadKey struct{ Namespace, Kind, Name string }
 type delta struct {
 	at                              time.Time
 	periods, throttled, throttledUs uint64
-	usageUs                         uint64
+	usageUs, someUs, fullUs         uint64
 	seconds                         float64
 }
 
@@ -151,6 +151,7 @@ func (o *operator) reconcile(ctx context.Context) error {
 				o.add(wk, c, delta{
 					at: now, periods: c.Periods - pc.Periods, throttled: c.Throttled - pc.Throttled,
 					throttledUs: c.ThrottledUsec - pc.ThrottledUsec, usageUs: c.UsageUsec - pc.UsageUsec,
+					someUs: sub(c.PressureSomeUsec, pc.PressureSomeUsec), fullUs: sub(c.PressureFullUsec, pc.PressureFullUsec),
 					seconds: r.Time.Sub(o.prevAt[key]).Seconds(),
 				})
 			} else {
@@ -330,6 +331,14 @@ func (o *operator) add(wk workloadKey, c report.Container, d delta) {
 	s.deltas = append(s.deltas, d)
 }
 
+// sub is a-b for counters that can reset (PSI on a kernel that toggled it); a reset counts as no change.
+func sub(a, b uint64) uint64 {
+	if a < b {
+		return 0
+	}
+	return a - b
+}
+
 func trim(ds []delta, cutoff time.Time) []delta {
 	i := 0
 	for i < len(ds) && ds[i].at.Before(cutoff) {
@@ -350,12 +359,14 @@ func (o *operator) summarize(wk workloadKey, ctrs map[string]*series) v1.Throttl
 		s := ctrs[n]
 		cs := v1.ContainerStatus{Name: n, Pods: len(s.pods), RequestCores: s.request, LimitCores: s.limit}
 		var secs float64
-		var usage uint64
+		var usage, some, full uint64
 		for _, d := range s.deltas {
 			cs.Periods += d.periods
 			cs.ThrottledPeriods += d.throttled
 			cs.ThrottledSeconds += float64(d.throttledUs) / 1e6
 			usage += d.usageUs
+			some += d.someUs
+			full += d.fullUs
 			secs += d.seconds
 		}
 		if cs.Periods > 0 {
@@ -366,6 +377,8 @@ func (o *operator) summarize(wk workloadKey, ctrs map[string]*series) v1.Throttl
 		}
 		if secs > 0 {
 			cs.UsageCores = float64(usage) / 1e6 / secs
+			cs.CPUPressureSome = float64(some) / 1e6 / secs
+			cs.CPUPressureFull = float64(full) / 1e6 / secs
 		}
 		cs.Recommendation = o.recommend(cs)
 		if cs.ThrottledRatio > st.ThrottledRatio {
@@ -396,6 +409,7 @@ func containerPoints(wk workloadKey, c v1.ContainerStatus) []telemetry.Point {
 		{Name: "unthrottle_workload_throttled_seconds", Help: "Seconds throttled by the CPU limit over the window, all pods.", Value: c.ThrottledSeconds, Attrs: attrs},
 		{Name: "unthrottle_workload_stall_per_throttled_period_seconds", Help: "Average time one throttled CFS period kept the container off the CPU over the window.", Value: c.StallPerThrottledPeriodMs / 1e3, Attrs: attrs},
 		{Name: "unthrottle_workload_cpu_limit_cores", Help: "limits.cpu of the container in cores; 0 when unset.", Value: c.LimitCores, Attrs: attrs},
+		{Name: "unthrottle_workload_cpu_pressure_some_ratio", Help: "Share of time a task of one pod waited for CPU over the window (PSI some); 0 with PSI off.", Value: c.CPUPressureSome, Attrs: attrs},
 		{Name: "unthrottle_workload_cpu_usage_cores", Help: "Average CPU used per pod over the window, in cores.", Value: c.UsageCores, Attrs: attrs},
 	}
 }

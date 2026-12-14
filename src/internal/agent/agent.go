@@ -140,6 +140,7 @@ func (a *agent) sample(ctx context.Context) error {
 			RequestCores: m.c.Resources.Requests.Cpu().AsApproximateFloat64(),
 			LimitCores:   m.c.Resources.Limits.Cpu().AsApproximateFloat64(),
 			UsageUsec:    s.UsageUsec, Periods: s.Periods, Throttled: s.Throttled, ThrottledUsec: s.ThrottledUsec,
+			PressureSomeUsec: s.PressureSomeUsec, PressureFullUsec: s.PressureFullUsec,
 		}
 		if ref := metav1.GetControllerOf(m.pod); ref != nil {
 			c.OwnerKind, c.OwnerName = ref.Kind, ref.Name
@@ -183,6 +184,8 @@ func points(r report.Node) []telemetry.Point {
 		{"unthrottle_cpu_throttled_periods_total", "CFS periods in which the container hit its CPU limit and was throttled.", true, func(c report.Container) float64 { return float64(c.Throttled) }},
 		{"unthrottle_cpu_throttled_seconds_total", "Time the container spent throttled by its CPU limit.", true, func(c report.Container) float64 { return float64(c.ThrottledUsec) / 1e6 }},
 		{"unthrottle_cpu_usage_seconds_total", "CPU time the container used.", true, func(c report.Container) float64 { return float64(c.UsageUsec) / 1e6 }},
+		{"unthrottle_cpu_pressure_some_seconds_total", "Time at least one task in the container waited for CPU (PSI some); 0 with PSI off.", true, func(c report.Container) float64 { return float64(c.PressureSomeUsec) / 1e6 }},
+		{"unthrottle_cpu_pressure_full_seconds_total", "Time every task in the container waited for CPU (PSI full); 0 with PSI off.", true, func(c report.Container) float64 { return float64(c.PressureFullUsec) / 1e6 }},
 		{"unthrottle_cpu_limit_cores", "limits.cpu from the pod spec in cores; 0 when unset.", false, func(c report.Container) float64 { return c.LimitCores }},
 		{"unthrottle_cpu_request_cores", "requests.cpu from the pod spec in cores; 0 when unset.", false, func(c report.Container) float64 { return c.RequestCores }},
 	}

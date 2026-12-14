@@ -19,7 +19,7 @@
 
 <p align="center"><img src=".github/assets/flow.svg" alt="المسار: قياس، حكم، تقرير، موافقة، إصلاح." width="860"></p>
 
-- **agent**، واحد لكل عقدة: يقرأ `nr_periods` و`nr_throttled` و`throttled_usec` و`usage_usec` من cgroup كل حاوية، للقراءة فقط وبلا صلاحيات خاصة. يقدّم `/metrics` لـ Prometheus و`/report` بصيغة JSON.
+- **agent**، واحد لكل عقدة: يقرأ `nr_periods` و`nr_throttled` و`throttled_usec` و`usage_usec` من cgroup كل حاوية، مع مجاميع PSI من `cpu.pressure` إذا كان PSI مفعّلًا في النواة، للقراءة فقط وبلا صلاحيات خاصة. يقدّم `/metrics` لـ Prometheus و`/report` بصيغة JSON.
 - **operator**، نسخة واحدة: يجمع تقرير كل agent، ويضم الحاويات إلى الـ Deployment أو StatefulSet أو DaemonSet أو Job الخاص بها، ويحكم على كل حاوية عبر نافذة منزلقة (10 دقائق افتراضيًا).
 
 تُعدّ الحاوية **مخنوقة** عندما يوقفها حد المعالج في 5% على الأقل من الفترات التي أرادت أن تعمل فيها، على مدى 300 فترة على الأقل (30 ثانية من وقت التشغيل). القيمتان قابلتان للتعديل. ويذكر كل تقرير أيضًا مدة التوقف في كل فترة مخنوقة (`throttled_usec / nr_throttled`): كم ينتظر الطلب كلما بلغ الحد.

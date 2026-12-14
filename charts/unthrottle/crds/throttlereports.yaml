@@ -65,4 +65,6 @@ spec:
                       throttledSeconds: { type: number }
                       stallPerThrottledPeriodMs: { type: number }
                       usageCores: { type: number }
+                      cpuPressureSome: { type: number }
+                      cpuPressureFull: { type: number }
                       recommendation: { type: string }

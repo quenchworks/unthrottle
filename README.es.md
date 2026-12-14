@@ -19,7 +19,7 @@ Un contenedor con `limits.cpu` recibe una cuota CFS: en cuanto gasta su parte de
 
 <p align="center"><img src=".github/assets/flow.svg" alt="Flujo: medir, juzgar, informar, autorizar, arreglar." width="860"></p>
 
-- **agent**, uno por nodo: lee `nr_periods`, `nr_throttled`, `throttled_usec` y `usage_usec` de cada cgroup de contenedor, en solo lectura y sin privilegios. Sirve `/metrics` para Prometheus y un `/report` en JSON.
+- **agent**, uno por nodo: lee `nr_periods`, `nr_throttled`, `throttled_usec` y `usage_usec` de cada cgroup de contenedor, más los totales de PSI de `cpu.pressure` cuando el kernel tiene PSI activo, en solo lectura y sin privilegios. Sirve `/metrics` para Prometheus y un `/report` en JSON.
 - **operator**, una réplica: recoge el informe de cada agente, agrupa los contenedores en su Deployment, StatefulSet, DaemonSet o Job, y juzga cada contenedor sobre una ventana deslizante (10 minutos por defecto).
 
 Un contenedor cuenta como **estrangulado** cuando su límite de CPU lo pausó en al menos el 5% de los periodos en que quería ejecutarse, sobre al menos 300 periodos (30 s de tiempo ejecutable). Ambos valores son flags. Cada informe da también la pausa por periodo estrangulado (`throttled_usec / nr_throttled`): cuánto espera una petición cada vez que toca el límite.

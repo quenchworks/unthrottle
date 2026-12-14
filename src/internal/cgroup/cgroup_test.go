@@ -34,6 +34,10 @@ func TestScan(t *testing.T) {
 		os.WriteFile(filepath.Join(root, d, "futurectl.stat"), []byte("x 1\n"), 0o644)
 	}
 
+	// PSI on the systemd container only; the others have no cpu.pressure (PSI off) and must still be read
+	sysd := filepath.Join(root, "kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod1b2c3d4e_0000_1111_2222_333344445555.slice/cri-containerd-"+id+".scope")
+	os.WriteFile(filepath.Join(sysd, "cpu.pressure"), []byte("some avg10=1.50 avg60=0.80 avg300=0.20 total=4200\nfull avg10=0.40 avg60=0.10 avg300=0.00 total=900\n"), 0o644)
+
 	got, err := Scan(root)
 	if err != nil {
 		t.Fatal(err)
@@ -48,6 +52,9 @@ func TestScan(t *testing.T) {
 	s := byPod["1b2c3d4e-0000-1111-2222-333344445555"]
 	if s.ContainerID != id || s.Periods != 200 || s.Throttled != 50 || s.ThrottledUsec != 7000 || s.UsageUsec != 900 {
 		t.Fatalf("systemd cgroup parsed wrong: %+v", s)
+	}
+	if s.PressureSomeUsec != 4200 || s.PressureFullUsec != 900 {
+		t.Fatalf("cpu.pressure totals parsed wrong: %+v", s)
 	}
 	if u := byPod["9b2c3d4e-0000-1111-2222-333344445555"]; u.ContainerID != id {
 		t.Fatalf("cgroupfs cgroup parsed wrong: %+v", u)

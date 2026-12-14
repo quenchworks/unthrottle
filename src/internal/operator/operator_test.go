@@ -14,7 +14,7 @@ func TestSummarize(t *testing.T) {
 	ctrs := map[string]*series{
 		// limited and throttled in 40% of 1000 periods: hurting
 		"app": {request: 0.25, limit: 0.5, pods: map[string]bool{"a": true, "b": true},
-			deltas: []delta{{at: now, periods: 600, throttled: 240, throttledUs: 3e6, usageUs: 30e6, seconds: 60}, {at: now, periods: 400, throttled: 160, seconds: 60}}},
+			deltas: []delta{{at: now, periods: 600, throttled: 240, throttledUs: 3e6, usageUs: 30e6, someUs: 12e6, fullUs: 6e6, seconds: 60}, {at: now, periods: 400, throttled: 160, seconds: 60}}},
 		// limited, throttled a lot, but too few periods to judge
 		"sidecar": {limit: 0.1, pods: map[string]bool{"a": true}, deltas: []delta{{at: now, periods: 100, throttled: 90}}},
 		// no limit at all
@@ -41,6 +41,10 @@ func TestSummarize(t *testing.T) {
 		if pt.Name == "unthrottle_workload_cpu_usage_cores" && pt.Value != 0.25 {
 			t.Fatalf("per-pod usage gauge = %v, want 0.25", pt.Value)
 		}
+	}
+	// 12 s of some-pressure over 120 pod-seconds: a task waited for CPU 10% of the time
+	if app.CPUPressureSome != 0.1 || app.CPUPressureFull != 0.05 {
+		t.Fatalf("app cpu pressure: %+v", app)
 	}
 	if got["log"].StallPerThrottledPeriodMs != 0 {
 		t.Fatalf("no throttled periods means no stall: %+v", got["log"])

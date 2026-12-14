@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -26,6 +27,10 @@ type Stat struct {
 	Periods       uint64
 	Throttled     uint64
 	ThrottledUsec uint64
+	// Cumulative stall time from cpu.pressure (PSI): some = at least one task waited for CPU, full = all did.
+	// Zero when the kernel runs with PSI off.
+	PressureSomeUsec uint64
+	PressureFullUsec uint64
 }
 
 // Scan returns a Stat for every container cgroup under root. Only kubepods trees are read: kubepods* at the top,
@@ -80,13 +85,14 @@ func walk(dir, uid string, out *[]Stat, buf *[1024]byte) error {
 		if id == "" {
 			continue
 		}
-		s, err := read(int(d.Fd()), n+"/cpu.stat", buf)
+		s, err := read(int(d.Fd()), n, "cpu.stat", buf)
 		if os.IsNotExist(err) {
 			continue // the container left between listing and reading
 		}
 		if err != nil {
 			return err
 		}
+		readPressure(int(d.Fd()), n, buf, &s) // optional: absent when PSI is off
 		s.PodUID, s.ContainerID = uid, id
 		*out = append(*out, s)
 	}
@@ -191,9 +197,9 @@ func containerID(name string) string {
 
 func isHex(c byte) bool { return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' }
 
-func read(dirfd int, name string, buf *[1024]byte) (Stat, error) {
+func read(dirfd int, dir, file string, buf *[1024]byte) (Stat, error) {
 	var s Stat
-	b, err := readSmall(dirfd, name, buf)
+	b, err := readSmall(dirfd, dir, file, buf)
 	if err != nil {
 		return s, err
 	}
@@ -226,6 +232,41 @@ func read(dirfd int, name string, buf *[1024]byte) (Stat, error) {
 	return s, nil
 }
 
+var totalKey = []byte("total=") // package level: a literal here allocates per line
+
+// readPressure takes the total= field of the some and full lines of a cpu.pressure file. Any error leaves the
+// totals at zero: PSI is a kernel option (psi=0, CONFIG_PSI off) and its absence must not hide throttling.
+func readPressure(dirfd int, dir string, buf *[1024]byte, s *Stat) {
+	fd, err := openRel(dirfd, dir, "cpu.pressure", buf) // not readSmall: a missing file is normal, build no error
+	if err != nil {
+		return
+	}
+	n, err := unix.Read(fd, buf[:])
+	unix.Close(fd)
+	if err != nil {
+		return
+	}
+	for b := buf[:n]; len(b) > 0; {
+		var line []byte
+		if i := bytes.IndexByte(b, '\n'); i >= 0 {
+			line, b = b[:i], b[i+1:]
+		} else {
+			line, b = b, nil
+		}
+		kind, rest, _ := bytes.Cut(line, []byte{' '})
+		_, total, ok := bytes.Cut(rest, totalKey)
+		if !ok {
+			continue
+		}
+		switch string(kind) {
+		case "some":
+			s.PressureSomeUsec = atou(total)
+		case "full":
+			s.PressureFullUsec = atou(total)
+		}
+	}
+}
+
 func atou(b []byte) uint64 {
 	var n uint64
 	for _, c := range b {
@@ -238,15 +279,38 @@ func atou(b []byte) uint64 {
 }
 
 // readSmall reads a cgroup file (well under 1 KiB) into buf with raw syscalls: no *os.File per read.
-func readSmall(dirfd int, path string, buf *[1024]byte) ([]byte, error) {
-	fd, err := unix.Openat(dirfd, path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+func readSmall(dirfd int, dir, file string, buf *[1024]byte) ([]byte, error) {
+	fd, err := openRel(dirfd, dir, file, buf)
 	if err != nil {
-		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+		return nil, &os.PathError{Op: "open", Path: dir + "/" + file, Err: err}
 	}
 	n, err := unix.Read(fd, buf[:])
 	unix.Close(fd)
 	if err != nil {
-		return nil, &os.PathError{Op: "read", Path: path, Err: err}
+		return nil, &os.PathError{Op: "read", Path: dir + "/" + file, Err: err}
 	}
 	return buf[:n], nil
+}
+
+// openRel opens dir/file below dirfd. The NUL-terminated path is built in buf, which the caller reuses for the
+// file's contents once the kernel has the path: unix.Openat would allocate a copy of the path per call, and a
+// scan opens two files per container.
+func openRel(dirfd int, dir, file string, buf *[1024]byte) (int, error) {
+	if len(dir)+len(file)+2 > len(buf) {
+		return -1, unix.ENAMETOOLONG
+	}
+	n := copy(buf[:], dir)
+	buf[n] = '/'
+	n += 1 + copy(buf[n+1:], file)
+	buf[n] = 0
+	for {
+		fd, _, e := unix.Syscall6(unix.SYS_OPENAT, uintptr(dirfd), uintptr(unsafe.Pointer(&buf[0])), uintptr(unix.O_RDONLY|unix.O_CLOEXEC), 0, 0, 0)
+		if e == unix.EINTR {
+			continue
+		}
+		if e != 0 {
+			return -1, e
+		}
+		return int(fd), nil
+	}
 }

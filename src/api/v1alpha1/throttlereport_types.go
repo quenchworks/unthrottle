@@ -68,8 +68,13 @@ type ContainerStatus struct {
 	// milliseconds: the latency a request pays each time it hits the limit. 0 when nothing was throttled.
 	StallPerThrottledPeriodMs float64 `json:"stallPerThrottledPeriodMs"`
 	// UsageCores is the CPU one pod used over the window on average, in cores.
-	UsageCores     float64 `json:"usageCores"`
-	Recommendation string  `json:"recommendation"`
+	UsageCores float64 `json:"usageCores"`
+	// CPUPressureSome and CPUPressureFull are the share of wall time, 0..1, in which at least one task (some)
+	// or every task (full) of a pod waited for CPU, from PSI. Unlike throttling they also count contention on
+	// a busy node. 0 when the node runs with PSI off.
+	CPUPressureSome float64 `json:"cpuPressureSome"`
+	CPUPressureFull float64 `json:"cpuPressureFull"`
+	Recommendation  string  `json:"recommendation"`
 }
 
 // Action records a change the operator made.

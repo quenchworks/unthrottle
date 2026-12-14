@@ -28,4 +28,7 @@ type Container struct {
 	Periods       uint64 `json:"periods"`
 	Throttled     uint64 `json:"throttled"`
 	ThrottledUsec uint64 `json:"throttledUsec"`
+	// From cpu.pressure; 0 when the node runs with PSI off.
+	PressureSomeUsec uint64 `json:"pressureSomeUsec,omitempty"`
+	PressureFullUsec uint64 `json:"pressureFullUsec,omitempty"`
 }
