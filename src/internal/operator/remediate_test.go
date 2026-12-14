@@ -1,0 +1,56 @@
+package operator
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+
+	v1 "github.com/quenchworks/unthrottle/src/api/v1alpha1"
+)
+
+func deployment(annotated bool) *unstructured.Unstructured {
+	d := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "apps/v1", "kind": "Deployment",
+		"metadata": map[string]any{"name": "web", "namespace": "ns"},
+		"spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{
+			map[string]any{"name": "app", "resources": map[string]any{"limits": map[string]any{"cpu": "500m"}}},
+		}}}},
+	}}
+	if annotated {
+		d.SetAnnotations(map[string]string{v1.RemoveCPULimitAnnotation: "true"})
+	}
+	return d
+}
+
+// Without the annotation the workload is untouched and the patch comes back as a proposal; with it the same
+// patch is applied.
+func TestRemediate(t *testing.T) {
+	wk := workloadKey{Namespace: "ns", Kind: "Deployment", Name: "web"}
+	st := v1.ThrottleReportStatus{Containers: []v1.ContainerStatus{{Name: "app", LimitCores: 0.5, Periods: 1000, ThrottledRatio: 0.5}}}
+	for _, annotated := range []bool{false, true} {
+		dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), deployment(annotated))
+		o := &operator{cfg: Config{Threshold: 0.05, MinPeriods: 100}, dyn: dyn}
+		msg, proposed, err := o.remediate(context.Background(), wk, st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := dyn.Resource(workloadGVR["Deployment"]).Namespace("ns").Get(context.Background(), "web", metav1.GetOptions{})
+		ctr := got.Object["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)
+		_, limited, _ := unstructured.NestedString(ctr, "resources", "limits", "cpu")
+		req, _, _ := unstructured.NestedString(ctr, "resources", "requests", "cpu")
+		if !annotated {
+			if msg != "" || !limited || !strings.Contains(proposed, `"op":"remove","path":"/spec/template/spec/containers/0/resources/limits/cpu"`) {
+				t.Fatalf("dry run: msg=%q limited=%v proposed=%s", msg, limited, proposed)
+			}
+			continue
+		}
+		if proposed != "" || limited || req != "500m" || !strings.HasPrefix(msg, "removed limits.cpu from app") {
+			t.Fatalf("opted in: msg=%q proposed=%q limited=%v request=%q", msg, proposed, limited, req)
+		}
+	}
+}

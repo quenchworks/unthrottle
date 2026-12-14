@@ -6,6 +6,7 @@ Shipped first, then what comes next in rough order. Each line is one change some
 
 - `operator.namespaceSelector`: watch only namespaces whose labels match, re-read every reconcile (#6).
 - VPA awareness: a workload a VerticalPodAutoscaler updates keeps its limit, and the ThrottleReport names the VPA (#7).
+- Dry-run diff: `status.proposedPatch` holds the exact JSON patch a workload would get if it opted in (#8).
 
 ## 1.1 (shipped 2026-12-14)
 
@@ -37,7 +38,6 @@ Shipped first, then what comes next in rough order. Each line is one change some
   p99 usage plus headroom, for teams that must keep a limit.
 - **Restore.** Keep the removed limit in an annotation and put it back with
   `unthrottle.quench-works.com/restore=true`.
-- **Dry-run diff.** ThrottleReport `status.proposedPatch` shows the exact JSON patch before anyone opts in.
 - **Burst-aware judgement.** Read `nr_bursts` and `burst_usec`; suggest `cpu.max.burst` where the kernel
   supports it instead of removing the limit.
 - **cgroup v1.** Optional reader for `cpu,cpuacct` on Amazon Linux 2 and unconverted RHEL 8 nodes.

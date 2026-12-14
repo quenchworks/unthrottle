@@ -259,12 +259,16 @@ func (o *operator) reconcile(ctx context.Context) error {
 		}
 		if vpa != "" {
 			st.Recommendation += "; VerticalPodAutoscaler " + vpa + " controls its CPU, limits.cpu left alone"
-		} else if msg, err := o.remediate(ctx, wk, st); err != nil {
-			slog.Warn("remediate", "workload", wk, "err", err)
-		} else if msg != "" {
-			st.LastAction = &v1.Action{Time: now.UTC().Format(time.RFC3339), Message: msg}
-			slog.Info("remediated", "workload", wk, "action", msg)
-			o.event(ctx, wk, corev1.EventTypeNormal, "CPULimitRemoved", msg)
+		} else {
+			msg, proposed, err := o.remediate(ctx, wk, st)
+			st.ProposedPatch = proposed
+			if err != nil {
+				slog.Warn("remediate", "workload", wk, "err", err)
+			} else if msg != "" {
+				st.LastAction = &v1.Action{Time: now.UTC().Format(time.RFC3339), Message: msg}
+				slog.Info("remediated", "workload", wk, "action", msg)
+				o.event(ctx, wk, corev1.EventTypeNormal, "CPULimitRemoved", msg)
+			}
 		}
 		if err := o.writeReport(ctx, wk, st); err != nil {
 			slog.Warn("write report", "workload", wk, "err", err)
@@ -512,10 +516,11 @@ func anyLimit(cs []v1.ContainerStatus) bool {
 }
 
 // remediate removes limits.cpu from hurting containers of an opted-in workload. When a container has no
-// requests.cpu, the limit moves into the request so the pod keeps the CPU it was scheduled with.
-func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.ThrottleReportStatus) (string, error) {
+// requests.cpu, the limit moves into the request so the pod keeps the CPU it was scheduled with. A workload
+// that has not opted in is left alone, and the JSON patch it would get comes back as proposed instead.
+func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.ThrottleReportStatus) (msg, proposed string, err error) {
 	if wk.Kind != "Deployment" && wk.Kind != "StatefulSet" && wk.Kind != "DaemonSet" {
-		return "", nil
+		return "", "", nil
 	}
 	var hurting []string
 	for _, c := range st.Containers {
@@ -524,14 +529,11 @@ func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.Throttle
 		}
 	}
 	if len(hurting) == 0 {
-		return "", nil
+		return "", "", nil
 	}
 	obj, err := o.dyn.Resource(workloadGVR[wk.Kind]).Namespace(wk.Namespace).Get(ctx, wk.Name, metav1.GetOptions{})
 	if err != nil {
-		return "", err
-	}
-	if obj.GetAnnotations()[v1.RemoveCPULimitAnnotation] != "true" {
-		return "", nil
+		return "", "", err
 	}
 	ctrs, _, _ := unstructured.NestedSlice(obj.Object, "spec", "template", "spec", "containers")
 	type op struct {
@@ -563,13 +565,16 @@ func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.Throttle
 		done = append(done, fmt.Sprintf("%s (limit %v)", name, limit))
 	}
 	if len(ops) == 0 {
-		return "", nil
+		return "", "", nil
 	}
 	b, _ := json.Marshal(ops)
-	if _, err := o.dyn.Resource(workloadGVR[wk.Kind]).Namespace(wk.Namespace).Patch(ctx, wk.Name, types.JSONPatchType, b, metav1.PatchOptions{}); err != nil {
-		return "", fmt.Errorf("patch %s/%s: %w", wk.Kind, wk.Name, err)
+	if obj.GetAnnotations()[v1.RemoveCPULimitAnnotation] != "true" {
+		return "", string(b), nil
 	}
-	return "removed limits.cpu from " + strings.Join(done, ", "), nil
+	if _, err := o.dyn.Resource(workloadGVR[wk.Kind]).Namespace(wk.Namespace).Patch(ctx, wk.Name, types.JSONPatchType, b, metav1.PatchOptions{}); err != nil {
+		return "", "", fmt.Errorf("patch %s/%s: %w", wk.Kind, wk.Name, err)
+	}
+	return "removed limits.cpu from " + strings.Join(done, ", "), "", nil
 }
 
 // vpaFor names the VerticalPodAutoscaler that updates wk's pods, or "" when none does. A VPA in Off or Initial

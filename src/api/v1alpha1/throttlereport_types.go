@@ -46,6 +46,9 @@ type ThrottleReportStatus struct {
 	Containers     []ContainerStatus `json:"containers"`
 	// LastAction is the operator's last change to the workload, if it made one.
 	LastAction *Action `json:"lastAction,omitempty"`
+	// ProposedPatch is the JSON patch the operator would apply to the workload if it carried the
+	// remove-cpu-limit annotation; empty when nothing would change or the workload has opted in.
+	ProposedPatch string `json:"proposedPatch,omitempty"`
 }
 
 // WorkloadRef names the workload a report covers.
