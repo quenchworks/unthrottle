@@ -27,6 +27,12 @@ func TestScan(t *testing.T) {
 	// the pod-level cgroup and anything outside kubepods are skipped
 	write(filepath.Join(root, "kubepods/pod9b2c3d4e-0000-1111-2222-333344445555"), stat, "max 100000\n")
 	write(filepath.Join(root, "system.slice/docker-"+id+".scope"), stat, "max 100000\n")
+	// interface files of a controller the scanner does not know (dmem on kernel 6.13+, or a future one) sit
+	// next to cgroups at every level; a GitHub runner's dmem.max once aborted the whole scan
+	for _, d := range []string{"kubepods.slice", "kubelet.slice/kubelet-kubepods.slice", "kubepods/pod9b2c3d4e-0000-1111-2222-333344445555"} {
+		os.WriteFile(filepath.Join(root, d, "dmem.max"), []byte("max\n"), 0o644)
+		os.WriteFile(filepath.Join(root, d, "futurectl.stat"), []byte("x 1\n"), 0o644)
+	}
 
 	got, err := Scan(root)
 	if err != nil {

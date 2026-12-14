@@ -8,9 +8,11 @@ package cgroup
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -101,7 +103,8 @@ func dirs(dir string) ([]string, error) {
 }
 
 // list opens dir and returns it with its child cgroups. Readdirnames skips the per-entry stat; cgroup interface
-// files are told apart by their controller prefix (cpu.stat, memory.max, ...). A vanished directory returns nil.
+// files are told apart by their controller prefix (cpu.stat, memory.max, ...). A vanished directory returns nil,
+// and so does a file the prefix list missed (a newer kernel's controller): one unknown name must not end the scan.
 func list(dir string) (*os.File, []string, error) {
 	d, err := os.Open(dir)
 	if err != nil {
@@ -113,6 +116,9 @@ func list(dir string) (*os.File, []string, error) {
 	names, err := d.Readdirnames(-1)
 	if err != nil {
 		d.Close()
+		if errors.Is(err, syscall.ENOTDIR) {
+			return nil, nil, nil
+		}
 		return nil, nil, err
 	}
 	out := names[:0]
@@ -130,7 +136,7 @@ func isInterfaceFile(n string) bool {
 		return false
 	}
 	switch ctrl {
-	case "cgroup", "cpu", "cpuset", "io", "memory", "pids", "hugetlb", "rdma", "misc":
+	case "cgroup", "cpu", "cpuset", "io", "memory", "pids", "hugetlb", "rdma", "misc", "dmem":
 		return true
 	}
 	return false
