@@ -202,13 +202,7 @@ func (o *operator) reconcile(ctx context.Context) error {
 			slog.Warn("write report", "workload", wk, "err", err)
 		}
 		for _, c := range st.Containers {
-			attrs := map[string]string{"namespace": wk.Namespace, "kind": wk.Kind, "name": wk.Name, "container": c.Name}
-			pts = append(pts,
-				telemetry.Point{Name: "unthrottle_workload_throttled_ratio", Help: "Share of runnable CFS periods throttled by the CPU limit over the window.", Value: c.ThrottledRatio, Attrs: attrs},
-				telemetry.Point{Name: "unthrottle_workload_throttled_seconds", Help: "Seconds throttled by the CPU limit over the window, all pods.", Value: c.ThrottledSeconds, Attrs: attrs},
-				telemetry.Point{Name: "unthrottle_workload_stall_per_throttled_period_seconds", Help: "Average time one throttled CFS period kept the container off the CPU over the window.", Value: c.StallPerThrottledPeriodMs / 1e3, Attrs: attrs},
-				telemetry.Point{Name: "unthrottle_workload_cpu_limit_cores", Help: "limits.cpu of the container in cores; 0 when unset.", Value: c.LimitCores, Attrs: attrs},
-				telemetry.Point{Name: "unthrottle_workload_cpu_usage_cores", Help: "Average CPU used per pod over the window, in cores.", Value: c.UsageCores / float64(max(c.Pods, 1)), Attrs: attrs})
+			pts = append(pts, containerPoints(wk, c)...)
 			if o.hurting(c) {
 				alerts = append(alerts, telemetry.Alert{
 					Labels: map[string]string{"alertname": "CPULimitThrottling", "severity": "warning", "namespace": wk.Namespace,
@@ -392,6 +386,18 @@ func (o *operator) summarize(wk workloadKey, ctrs map[string]*series) v1.Throttl
 		st.Recommendation = "no CPU limit"
 	}
 	return st
+}
+
+// containerPoints is the operator's gauges for one container of a workload.
+func containerPoints(wk workloadKey, c v1.ContainerStatus) []telemetry.Point {
+	attrs := map[string]string{"namespace": wk.Namespace, "kind": wk.Kind, "name": wk.Name, "container": c.Name}
+	return []telemetry.Point{
+		{Name: "unthrottle_workload_throttled_ratio", Help: "Share of runnable CFS periods throttled by the CPU limit over the window.", Value: c.ThrottledRatio, Attrs: attrs},
+		{Name: "unthrottle_workload_throttled_seconds", Help: "Seconds throttled by the CPU limit over the window, all pods.", Value: c.ThrottledSeconds, Attrs: attrs},
+		{Name: "unthrottle_workload_stall_per_throttled_period_seconds", Help: "Average time one throttled CFS period kept the container off the CPU over the window.", Value: c.StallPerThrottledPeriodMs / 1e3, Attrs: attrs},
+		{Name: "unthrottle_workload_cpu_limit_cores", Help: "limits.cpu of the container in cores; 0 when unset.", Value: c.LimitCores, Attrs: attrs},
+		{Name: "unthrottle_workload_cpu_usage_cores", Help: "Average CPU used per pod over the window, in cores.", Value: c.UsageCores, Attrs: attrs},
+	}
 }
 
 func (o *operator) hurting(c v1.ContainerStatus) bool {

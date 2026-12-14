@@ -67,7 +67,7 @@ type ContainerStatus struct {
 	// StallPerThrottledPeriodMs is the average time a throttled period kept the container off the CPU, in
 	// milliseconds: the latency a request pays each time it hits the limit. 0 when nothing was throttled.
 	StallPerThrottledPeriodMs float64 `json:"stallPerThrottledPeriodMs"`
-	// UsageCores is CPU used over the window, summed across pods.
+	// UsageCores is the CPU one pod used over the window on average, in cores.
 	UsageCores     float64 `json:"usageCores"`
 	Recommendation string  `json:"recommendation"`
 }

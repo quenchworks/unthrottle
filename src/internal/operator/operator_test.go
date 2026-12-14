@@ -36,6 +36,12 @@ func TestSummarize(t *testing.T) {
 	if app.StallPerThrottledPeriodMs != 7.5 || !strings.Contains(app.Recommendation, "7.5 ms stall per throttled period") {
 		t.Fatalf("app stall per period: %+v", app)
 	}
+	// UsageCores is already a per-pod average; the gauge once divided it by the pod count a second time
+	for _, pt := range containerPoints(workloadKey{"ns", "Deployment", "web"}, app) {
+		if pt.Name == "unthrottle_workload_cpu_usage_cores" && pt.Value != 0.25 {
+			t.Fatalf("per-pod usage gauge = %v, want 0.25", pt.Value)
+		}
+	}
 	if got["log"].StallPerThrottledPeriodMs != 0 {
 		t.Fatalf("no throttled periods means no stall: %+v", got["log"])
 	}
