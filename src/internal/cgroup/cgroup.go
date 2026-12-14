@@ -1,4 +1,5 @@
-// Package cgroup reads CPU throttling counters for Kubernetes containers from a cgroup v2 hierarchy.
+// Package cgroup reads CPU throttling counters for Kubernetes containers from a cgroup v2 hierarchy, or from the
+// cpu,cpuacct controller of a cgroup v1 one (Amazon Linux 2, RHEL 8).
 //
 // The kubelet lays containers out under kubepods, either systemd-style
 // (kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod<uid>.slice/cri-containerd-<id>.scope) or
@@ -35,7 +36,9 @@ type Stat struct {
 
 // Scan returns a Stat for every container cgroup under root. Only kubepods trees are read: kubepods* at the top,
 // or one level down when the kubelet runs in its own slice (kind: kubelet.slice/kubelet-kubepods.slice).
+// A v1 root (no cgroup.controllers) is read through its cpu,cpuacct mount, which has the same kubepods layout.
 func Scan(root string) ([]Stat, error) {
+	root = v1CPU(root)
 	var out []Stat
 	top, err := dirs(root)
 	if err != nil {
@@ -92,11 +95,28 @@ func walk(dir, uid string, out *[]Stat, buf *[1024]byte) error {
 		if err != nil {
 			return err
 		}
+		if s.UsageUsec == 0 { // v1 keeps usage in cpuacct.usage, in nanoseconds
+			if b, err := readSmall(int(d.Fd()), n, "cpuacct.usage", buf); err == nil {
+				s.UsageUsec = atou(b) / 1000
+			}
+		}
 		readPressure(int(d.Fd()), n, buf, &s) // optional: absent when PSI is off
 		s.PodUID, s.ContainerID = uid, id
 		*out = append(*out, s)
 	}
 	return nil
+}
+
+func v1CPU(root string) string {
+	if _, err := os.Stat(filepath.Join(root, "cgroup.controllers")); err == nil {
+		return root
+	}
+	for _, d := range []string{"cpu,cpuacct", "cpu"} {
+		if _, err := os.Stat(filepath.Join(root, d, "cpu.stat")); err == nil {
+			return filepath.Join(root, d)
+		}
+	}
+	return root
 }
 
 func dirs(dir string) ([]string, error) {
@@ -141,7 +161,7 @@ func isInterfaceFile(n string) bool {
 		return false
 	}
 	switch ctrl {
-	case "cgroup", "cpu", "cpuset", "io", "memory", "pids", "hugetlb", "rdma", "misc", "dmem":
+	case "cgroup", "cpu", "cpuacct", "cpuset", "io", "memory", "pids", "hugetlb", "rdma", "misc", "dmem":
 		return true
 	}
 	return false
@@ -223,6 +243,9 @@ func read(dirfd int, dir, file string, buf *[1024]byte) (Stat, error) {
 			dst = &s.Throttled
 		case "throttled_usec":
 			dst = &s.ThrottledUsec
+		case "throttled_time": // v1, nanoseconds
+			s.ThrottledUsec = atou(v) / 1000
+			continue
 		default:
 			continue
 		}

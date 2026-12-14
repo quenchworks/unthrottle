@@ -15,7 +15,7 @@
 
 ## كيف يعمل
 
-<p align="center"><img src=".github/assets/architecture.svg" alt="البنية: agent على كل عقدة يقرأ cpu.stat من cgroup v2، والـ operator يجمع التقارير ويكتب ThrottleReport والأحداث والتنبيهات ومقاييس OTLP." width="860"></p>
+<p align="center"><img src=".github/assets/architecture.svg" alt="البنية: agent على كل عقدة يقرأ cpu.stat من cgroup v2 (أو v1)، والـ operator يجمع التقارير ويكتب ThrottleReport والأحداث والتنبيهات ومقاييس OTLP." width="860"></p>
 
 <p align="center"><img src=".github/assets/flow.svg" alt="المسار: قياس، حكم، تقرير، موافقة، إصلاح." width="860"></p>
 
@@ -80,7 +80,7 @@ kubectl annotate deploy/api unthrottle.quench-works.com/remove-cpu-limit=true
 | `operator.remediate` | `true` | منح صلاحية التعديل لإزالة الحد عند الموافقة |
 | `operator.namespaces` / `excludeNamespaces` | `[]` | تصفية الـ namespaces |
 | `operator.namespaceSelector` | `""` | فقط الـ namespaces التي تطابق تسمياتها المحدِّد، مثل `team=payments` |
-| `agent.cgroupRoot` | `/sys/fs/cgroup` | مسار cgroup v2 على العقدة |
+| `agent.cgroupRoot` | `/sys/fs/cgroup` | مسار cgroup على العقدة (v2، أو جذر تسلسل v1) |
 
 القائمة الكاملة في [charts/unthrottle/values.yaml](charts/unthrottle/values.yaml).
 
@@ -100,15 +100,15 @@ kubectl annotate deploy/api unthrottle.quench-works.com/remove-cpu-limit=true
 
 ## المتطلبات
 
-Kubernetes 1.25 أو أحدث. عقد تعمل بـ **cgroup v2**، بمعمارية amd64 أو arm64، مع containerd أو CRI-O وأي مشغّل cgroup. الملف التنفيذي ثابت الربط، فالتوزيعة لا تهم:
+Kubernetes 1.25 أو أحدث. عقد تعمل بـ cgroup v2 أو v1، بمعمارية amd64 أو arm64، مع containerd أو CRI-O وأي مشغّل cgroup. الملف التنفيذي ثابت الربط، فالتوزيعة لا تهم. على v1 يقرأ الـ agent متحكم `cpu,cpuacct`، وتبقى حقول PSI فارغة لأن v1 لا يملك `cpu.pressure`:
 
-| نظام العقدة | cgroup v2 افتراضيًا |
+| نظام العقدة | cgroup |
 |---|---|
-| Ubuntu 21.10+، Debian 11+، Fedora 31+، Arch | نعم |
-| RHEL وRocky وAlma 9+ | نعم |
-| RHEL 8 | الإقلاع مع `systemd.unified_cgroup_hierarchy=1` |
-| Amazon Linux 2023، Bottlerocket، Flatcar، Talos، GKE COS، AKS Azure Linux | نعم |
-| Amazon Linux 2 | لا (cgroup v1، ضمن خارطة الطريق) |
+| Ubuntu 21.10+، Debian 11+، Fedora 31+، Arch | v2 |
+| RHEL وRocky وAlma 9+ | v2 |
+| RHEL 8 | v1 (و v2 مع `systemd.unified_cgroup_hierarchy=1`) |
+| Amazon Linux 2023، Bottlerocket، Flatcar، Talos، GKE COS، AKS Azure Linux | v2 |
+| Amazon Linux 2 | v1 |
 
 عقد Windows ليس فيها حصة CFS؛ يبقي المخطط المكوّنين على `kubernetes.io/os: linux`. تُبنى أداة سطر الأوامر لـ macOS أيضًا، لتشغيل الـ operator من حاسوب محمول عبر kubeconfig.
 
@@ -128,7 +128,7 @@ go.mod                   module github.com/quenchworks/unthrottle
 src/cmd/unthrottle       نقطة الدخول
 src/api/v1alpha1         أنواع ThrottleReport
 src/internal/agent       جامع العينات لكل عقدة وخادم HTTP
-src/internal/cgroup      المرور على cgroup v2 وقراءة cpu.stat
+src/internal/cgroup      المرور على cgroup v2 وv1 وقراءة cpu.stat
 src/internal/operator    النافذة والحكم والتقارير والإصلاح
 src/internal/telemetry   نص Prometheus وOTLP/HTTP وAlertmanager
 charts/unthrottle        مخطط Helm، والـ CRD في crds/

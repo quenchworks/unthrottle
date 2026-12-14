@@ -8,6 +8,8 @@ Shipped first, then what comes next in rough order. Each line is one change some
   `--raise-factor` (1.5) each time a judgement still finds the container throttled, then starts that workload's
   window over. Usage is capped at the limit while throttled, so a factor step stands in for "p99 plus headroom".
   `restore` puts the first limit back.
+- **cgroup v1.** Amazon Linux 2 and unconverted RHEL 8 nodes: the agent reads the `cpu,cpuacct` controller
+  (`throttled_time` and `cpuacct.usage`, both nanoseconds) under the same kubepods layout; PSI stays empty (#13).
 
 ## 1.2 (shipped 2026-12-14)
 
@@ -50,7 +52,6 @@ Shipped first, then what comes next in rough order. Each line is one change some
   values and never drops a limit or changes the QoS class.
 - **Burst-aware judgement.** Read `nr_bursts` and `burst_usec`; suggest `cpu.max.burst` where the kernel
   supports it instead of removing the limit.
-- **cgroup v1.** Optional reader for `cpu,cpuacct` on Amazon Linux 2 and unconverted RHEL 8 nodes.
 - **Persisted window.** Seed the window from Prometheus on start so a restart does not forget 10 minutes.
 - **CLI report.** `unthrottle top` prints the most throttled workloads from the cluster, no install needed.
 - **Policy export.** Generate a Kyverno or Gatekeeper policy that blocks new CPU limits on workloads

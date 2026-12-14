@@ -29,7 +29,7 @@ func agentCmd() *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVar(&c.Node, "node", os.Getenv("NODE_NAME"), "this node's name (downward API spec.nodeName)")
-	f.StringVar(&c.CgroupRoot, "cgroup-root", env("CGROUP_ROOT", "/sys/fs/cgroup"), "cgroup v2 mount to read")
+	f.StringVar(&c.CgroupRoot, "cgroup-root", env("CGROUP_ROOT", "/sys/fs/cgroup"), "cgroup mount to read (v2, or the v1 hierarchy root)")
 	f.StringVar(&c.Listen, "listen", ":9810", "address for /metrics, /report and /healthz")
 	f.DurationVar(&c.Interval, "interval", 10*time.Second, "how often to sample")
 	f.StringVar(&c.OTLPEndpoint, "otlp-endpoint", os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"), "OTLP/HTTP endpoint to push metrics to (e.g. http://otel-collector:4318); empty disables")

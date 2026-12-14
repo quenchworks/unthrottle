@@ -15,7 +15,7 @@ otlpEndpoint: ""
 logLevel: info
 
 agent:
-  # cgroup v2 mount on the node, mounted read-only.
+  # cgroup mount on the node (v2, or the v1 hierarchy root), mounted read-only.
   cgroupRoot: /sys/fs/cgroup
   interval: 10s
   port: 9810
@@ -24,7 +24,7 @@ agent:
     limits: { memory: 128Mi }
   tolerations:
     - operator: Exists
-  # cgroup v2 is Linux only; keeps the agent off Windows nodes in mixed clusters.
+  # cgroups are Linux only; keeps the agent off Windows nodes in mixed clusters.
   nodeSelector:
     kubernetes.io/os: linux
   priorityClassName: ""

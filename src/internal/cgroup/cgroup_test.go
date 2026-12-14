@@ -63,3 +63,30 @@ func TestScan(t *testing.T) {
 		t.Fatalf("kubelet.slice cgroup parsed wrong: %+v", k)
 	}
 }
+
+func TestScanV1(t *testing.T) {
+	root := t.TempDir()
+	id := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	cpu := filepath.Join(root, "cpu,cpuacct")
+	dir := filepath.Join(cpu, "kubepods/burstable/pod1b2c3d4e-0000-1111-2222-333344445555", id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(cpu, "cpu.stat"), []byte("nr_periods 0\nnr_throttled 0\nthrottled_time 0\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "cpu.stat"), []byte("nr_periods 200\nnr_throttled 50\nthrottled_time 7000000\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "cpuacct.usage"), []byte("900000\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "tasks"), []byte("1\n"), 0o644)
+	os.MkdirAll(filepath.Join(root, "memory/kubepods"), 0o755)
+
+	got, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("want 1 container cgroup, got %d: %+v", len(got), got)
+	}
+	s := got[0]
+	if s.PodUID != "1b2c3d4e-0000-1111-2222-333344445555" || s.ContainerID != id || s.Periods != 200 || s.Throttled != 50 || s.ThrottledUsec != 7000 || s.UsageUsec != 900 {
+		t.Fatalf("v1 cgroup parsed wrong: %+v", s)
+	}
+}

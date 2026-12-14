@@ -15,7 +15,7 @@ Un contenedor con `limits.cpu` recibe una cuota CFS: en cuanto gasta su parte de
 
 ## Cómo funciona
 
-<p align="center"><img src=".github/assets/architecture.svg" alt="Arquitectura: un agente DaemonSet lee cpu.stat de cgroup v2 en cada nodo; el operator recoge los informes y escribe ThrottleReports, eventos, alertas y métricas OTLP." width="860"></p>
+<p align="center"><img src=".github/assets/architecture.svg" alt="Arquitectura: un agente DaemonSet lee cpu.stat de cgroup v2 (o v1) en cada nodo; el operator recoge los informes y escribe ThrottleReports, eventos, alertas y métricas OTLP." width="860"></p>
 
 <p align="center"><img src=".github/assets/flow.svg" alt="Flujo: medir, juzgar, informar, autorizar, arreglar." width="860"></p>
 
@@ -80,7 +80,7 @@ Sin la anotación no se cambia nada, y el informe muestra el JSON patch exacto q
 | `operator.remediate` | `true` | Concede permiso de patch para quitar límites con autorización |
 | `operator.namespaces` / `excludeNamespaces` | `[]` | Filtro de namespaces |
 | `operator.namespaceSelector` | `""` | Solo los namespaces cuyas etiquetas coinciden, p. ej. `team=payments` |
-| `agent.cgroupRoot` | `/sys/fs/cgroup` | Montaje de cgroup v2 en el nodo |
+| `agent.cgroupRoot` | `/sys/fs/cgroup` | Montaje de cgroup en el nodo (v2, o la raíz de la jerarquía v1) |
 
 La lista completa está en [charts/unthrottle/values.yaml](charts/unthrottle/values.yaml).
 
@@ -100,15 +100,15 @@ vuelta tenga el cluster los nodos que tenga. Las imágenes ocupan unos 48 MB, es
 
 ## Requisitos
 
-Kubernetes 1.25 o posterior. Nodos con **cgroup v2**, amd64 o arm64, con containerd o CRI-O y cualquier driver de cgroup. El binario es estático, así que la distribución da igual:
+Kubernetes 1.25 o posterior. Nodos con cgroup v2 o v1, amd64 o arm64, con containerd o CRI-O y cualquier driver de cgroup. El binario es estático, así que la distribución da igual. En v1 el agente lee el controlador `cpu,cpuacct` y los campos PSI quedan vacíos porque v1 no tiene `cpu.pressure`:
 
-| SO del nodo | cgroup v2 por defecto |
+| SO del nodo | cgroup |
 |---|---|
-| Ubuntu 21.10+, Debian 11+, Fedora 31+, Arch | sí |
-| RHEL, Rocky, Alma 9+ | sí |
-| RHEL 8 | arrancar con `systemd.unified_cgroup_hierarchy=1` |
-| Amazon Linux 2023, Bottlerocket, Flatcar, Talos, GKE COS, AKS Azure Linux | sí |
-| Amazon Linux 2 | no (cgroup v1, en el roadmap) |
+| Ubuntu 21.10+, Debian 11+, Fedora 31+, Arch | v2 |
+| RHEL, Rocky, Alma 9+ | v2 |
+| RHEL 8 | v1 (v2 con `systemd.unified_cgroup_hierarchy=1`) |
+| Amazon Linux 2023, Bottlerocket, Flatcar, Talos, GKE COS, AKS Azure Linux | v2 |
+| Amazon Linux 2 | v1 |
 
 Los nodos Windows no tienen cuota CFS; el chart mantiene ambos componentes en `kubernetes.io/os: linux`. El CLI también se compila para macOS, para ejecutar el operator desde un portátil con un kubeconfig.
 
@@ -128,7 +128,7 @@ go.mod                   module github.com/quenchworks/unthrottle
 src/cmd/unthrottle       punto de entrada
 src/api/v1alpha1         tipos de ThrottleReport
 src/internal/agent       muestreador por nodo y servidor HTTP
-src/internal/cgroup      recorrido de cgroup v2 y parser de cpu.stat
+src/internal/cgroup      recorrido de cgroup v2 y v1, parser de cpu.stat
 src/internal/operator    ventana, juicio, informes, remediación
 src/internal/telemetry   texto Prometheus, OTLP/HTTP, Alertmanager
 charts/unthrottle        chart de Helm, CRD en crds/

@@ -15,7 +15,7 @@ A container with `limits.cpu` gets a CFS quota: once it spends its share of a 10
 
 ## How it works
 
-<p align="center"><img src=".github/assets/architecture.svg" alt="Architecture: an agent DaemonSet reads cgroup v2 cpu.stat on every node; the operator collects the reports and writes ThrottleReports, Events, alerts and OTLP metrics." width="860"></p>
+<p align="center"><img src=".github/assets/architecture.svg" alt="Architecture: an agent DaemonSet reads cpu.stat from cgroup v2 (or v1) on every node; the operator collects the reports and writes ThrottleReports, Events, alerts and OTLP metrics." width="860"></p>
 
 <p align="center"><img src=".github/assets/flow.svg" alt="Flow: measure, judge, report, opt in, fix." width="860"></p>
 
@@ -80,7 +80,7 @@ Without the annotation nothing is changed, and the report shows the exact JSON p
 | `operator.remediate` | `true` | Grant patch rights for opt-in limit removal |
 | `operator.namespaces` / `excludeNamespaces` | `[]` | Namespace filter |
 | `operator.namespaceSelector` | `""` | Only namespaces whose labels match, e.g. `team=payments` |
-| `agent.cgroupRoot` | `/sys/fs/cgroup` | cgroup v2 mount on the node |
+| `agent.cgroupRoot` | `/sys/fs/cgroup` | cgroup mount on the node (v2, or the v1 hierarchy root) |
 
 The full list is in [charts/unthrottle/values.yaml](charts/unthrottle/values.yaml).
 
@@ -100,15 +100,15 @@ cluster has. Images are about 48 MB, static, on the QuenchWorks `static` base.
 
 ## Requirements
 
-Kubernetes 1.25 or newer. Nodes on **cgroup v2**, amd64 or arm64, with containerd or CRI-O and either cgroup driver. The binary is static, so the distribution does not matter:
+Kubernetes 1.25 or newer. Nodes on cgroup v2 or v1, amd64 or arm64, with containerd or CRI-O and either cgroup driver. The binary is static, so the distribution does not matter. On v1 the agent reads the `cpu,cpuacct` controller, and the PSI fields stay empty because v1 has no `cpu.pressure`:
 
-| Node OS | cgroup v2 by default |
+| Node OS | cgroup |
 |---|---|
-| Ubuntu 21.10+, Debian 11+, Fedora 31+, Arch | yes |
-| RHEL, Rocky, Alma 9+ | yes |
-| RHEL 8 | boot with `systemd.unified_cgroup_hierarchy=1` |
-| Amazon Linux 2023, Bottlerocket, Flatcar, Talos, GKE COS, AKS Azure Linux | yes |
-| Amazon Linux 2 | no (cgroup v1, on the roadmap) |
+| Ubuntu 21.10+, Debian 11+, Fedora 31+, Arch | v2 |
+| RHEL, Rocky, Alma 9+ | v2 |
+| RHEL 8 | v1 (v2 with `systemd.unified_cgroup_hierarchy=1`) |
+| Amazon Linux 2023, Bottlerocket, Flatcar, Talos, GKE COS, AKS Azure Linux | v2 |
+| Amazon Linux 2 | v1 |
 
 Windows nodes have no CFS quota; the chart keeps both components on `kubernetes.io/os: linux`. The CLI also builds for macOS, to run the operator from a laptop against a kubeconfig.
 
@@ -128,7 +128,7 @@ go.mod                   module github.com/quenchworks/unthrottle
 src/cmd/unthrottle       entrypoint
 src/api/v1alpha1         ThrottleReport types
 src/internal/agent       per-node sampler and HTTP server
-src/internal/cgroup      cgroup v2 walker and cpu.stat parser
+src/internal/cgroup      cgroup v2 and v1 walker, cpu.stat parser
 src/internal/operator    window, judgement, reports, remediation
 src/internal/telemetry   Prometheus text, OTLP/HTTP, Alertmanager
 charts/unthrottle        Helm chart, CRD in crds/
