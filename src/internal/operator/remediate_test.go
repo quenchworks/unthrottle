@@ -186,3 +186,47 @@ func TestNamespaceOptIn(t *testing.T) {
 		}
 	}
 }
+
+// A bare pod opted into raising gets its limit raised in place through the resize subresource, and restore puts
+// the first limit back the same way.
+func TestRaiseRunningPod(t *testing.T) {
+	pod := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Pod", "metadata": map[string]any{
+		"name": "batch", "namespace": "ns", "annotations": map[string]any{v1.RaiseCPULimitAnnotation: "true"}},
+		"spec": map[string]any{"containers": []any{map[string]any{"name": "app", "resources": map[string]any{
+			"requests": map[string]any{"cpu": "100m"}, "limits": map[string]any{"cpu": "500m"}}}}},
+		"status": map[string]any{"phase": "Running"}}}
+	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), pod)
+	o := &operator{cfg: Config{Threshold: 0.05, MinPeriods: 100, RaiseFactor: 1.5}, dyn: dyn, removed: map[workloadKey]bool{}}
+	wk := workloadKey{Namespace: "ns", Kind: "Pod", Name: "batch"}
+	st := v1.ThrottleReportStatus{Containers: []v1.ContainerStatus{{Name: "app", LimitCores: 0.5, Periods: 1000, ThrottledRatio: 0.5}}}
+	msg, _, err := o.remediate(context.Background(), wk, st)
+	if err != nil || !strings.Contains(msg, "app (500m to 750m)") {
+		t.Fatalf("msg=%q err=%v", msg, err)
+	}
+	get := func() *unstructured.Unstructured {
+		p, _ := dyn.Resource(workloadGVR["Pod"]).Namespace("ns").Get(context.Background(), "batch", metav1.GetOptions{})
+		return p
+	}
+	limit := func(p *unstructured.Unstructured) string {
+		c, _, _ := unstructured.NestedSlice(p.Object, "spec", "containers")
+		v, _, _ := unstructured.NestedString(c[0].(map[string]any), "resources", "limits", "cpu")
+		return v
+	}
+	p := get()
+	if limit(p) != "750m" || p.GetAnnotations()[v1.RemovedCPULimitsAnnotation] != `{"app":"500m"}` {
+		t.Fatalf("after raise: limit %s, annotations %v", limit(p), p.GetAnnotations())
+	}
+	ann := p.GetAnnotations()
+	ann[v1.RestoreAnnotation] = "true"
+	p.SetAnnotations(ann)
+	if _, err := dyn.Resource(workloadGVR["Pod"]).Namespace("ns").Update(context.Background(), p, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if msg, err := o.restore(context.Background(), wk); err != nil || !strings.Contains(msg, "750m to 500m") {
+		t.Fatalf("restore msg=%q err=%v", msg, err)
+	}
+	p = get()
+	if limit(p) != "500m" || len(p.GetAnnotations()) != 0 {
+		t.Fatalf("after restore: limit %s, annotations %v", limit(p), p.GetAnnotations())
+	}
+}

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Waits for the operator to report the sample Deployment as throttled and remove its CPU limit, then for a second
 # one opted into raising to get 1.5 times its limit and, on restore, the old limit back, and for a Deployment in a
-# namespace annotated remove-cpu-limit to lose its limit without an annotation of its own. Last, a restarted
+# namespace annotated remove-cpu-limit to lose its limit without an annotation of its own, and for a bare pod to be
+# resized in place. Last, a restarted
 # operator has to seed its window from the report-only workload's ThrottleReport.
 set -euo pipefail
 deadline=$((SECONDS + ${E2E_TIMEOUT:-600}))
@@ -27,6 +28,20 @@ sed -e 's/name: burn$/name: burn-raise/' -e 's/app: burn }/app: burn-raise }/g' 
   examples/throttled-deployment.yaml | kubectl apply -f -
 sed -e 's/name: burn$/name: burn-watch/' -e 's/app: burn }/app: burn-watch }/g' -e '/remove-cpu-limit: "true"/d' \
   examples/throttled-deployment.yaml | kubectl apply -f -
+# a bare pod cannot take a template change: raising resizes it in place (Burstable, so resize keeps its QoS)
+kubectl apply -f - <<'POD'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: burn-pod
+  annotations: { unthrottle.quench-works.com/raise-cpu-limit: "true" }
+spec:
+  containers:
+    - name: burn
+      image: ghcr.io/quenchworks/images/busybox@sha256:5c357f5a8445ac363c19e994059a1bc2b5a3c060ca3a37eda53a95ffd9eb295b
+      command: ["sh", "-c", "for i in 1 2 3 4; do (while :; do :; done) & done; wait"]
+      resources: { requests: { cpu: 100m, memory: 32Mi }, limits: { cpu: 200m, memory: 64Mi } }
+POD
 kubectl create namespace optin --dry-run=client -o yaml | kubectl apply -f -
 kubectl annotate --overwrite namespace optin unthrottle.quench-works.com/remove-cpu-limit=true
 sed -e '/remove-cpu-limit: "true"/d' examples/throttled-deployment.yaml | kubectl -n optin apply -f -
@@ -71,6 +86,22 @@ until [[ "$(limit burn-raise)" == 200m ]]; do
   ((SECONDS < deadline)) || { kubectl get deploy burn-raise -o yaml; fail "restore did not put 200m back"; }
   sleep 10
 done
+podlimit() { kubectl get pod burn-pod -o jsonpath="{.$1.containers[0].resources.limits.cpu}{.$1.containerStatuses[0].resources.limits.cpu}"; }
+until [[ " 300m 450m 680m 1020m " == *" $(podlimit spec) "* ]]; do
+  ((SECONDS < deadline)) || { kubectl get pod burn-pod -o yaml; fail "running pod not resized"; }
+  sleep 10
+done
+# the kubelet applied it: the container status reports the spec's new limit
+until [[ "$(podlimit status)" == "$(podlimit spec)" ]]; do
+  ((SECONDS < deadline)) || { kubectl get pod burn-pod -o yaml; fail "kubelet did not apply the resize"; }
+  sleep 5
+done
+kubectl annotate pod burn-pod unthrottle.quench-works.com/restore=true
+until [[ "$(podlimit spec)" == 200m ]]; do
+  ((SECONDS < deadline)) || { kubectl get pod burn-pod -o yaml; fail "restore did not resize the pod back to 200m"; }
+  sleep 10
+done
+kubectl delete pod burn-pod --wait=false
 # burn-watch still runs at its throttled 200m: an apply that keeps a limit at or below it draws the admission
 # warning, one that raises it does not
 warn() { kubectl set resources deploy burn-watch --limits=cpu="$1" --dry-run=server 2>&1 >/dev/null; }
@@ -88,4 +119,4 @@ until grep -q '"msg":"seeded window","workloads":[1-9]' <<<"$(oplogs)"; do
   sleep 5
 done
 ! grep -q 'seed window from ThrottleReports' <<<"$(oplogs)" || fail "seed failed"
-echo "e2e ok: report written, events recorded, limits.cpu removed (requests.cpu=200m), raised 200m to $raised and restored, namespace opt-in removed a limit, admission warned on a throttled limit, window seeded after a restart"
+echo "e2e ok: report written, events recorded, limits.cpu removed (requests.cpu=200m), raised 200m to $raised and restored, namespace opt-in removed a limit, admission warned on a throttled limit, a running pod resized up and back, window seeded after a restart"

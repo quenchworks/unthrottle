@@ -605,7 +605,7 @@ func anyLimit(cs []v1.ContainerStatus) bool {
 // request so the pod keeps the CPU it was scheduled with. A workload that has not opted in is left alone, and
 // the removal patch it would get comes back as proposed instead.
 func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.ThrottleReportStatus) (msg, proposed string, err error) {
-	if wk.Kind != "Deployment" && wk.Kind != "StatefulSet" && wk.Kind != "DaemonSet" {
+	if _, ok := workloadGVR[wk.Kind]; !ok {
 		return "", "", nil
 	}
 	var hurting []string
@@ -616,6 +616,10 @@ func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.Throttle
 	}
 	if len(hurting) == 0 {
 		return "", "", nil
+	}
+	if wk.Kind == "Pod" || wk.Kind == "Job" {
+		msg, err := o.raiseRunning(ctx, wk, hurting)
+		return msg, "", err
 	}
 	obj, err := o.dyn.Resource(workloadGVR[wk.Kind]).Namespace(wk.Namespace).Get(ctx, wk.Name, metav1.GetOptions{})
 	if err != nil {
@@ -729,7 +733,15 @@ func (o *operator) restore(ctx context.Context, wk workloadKey) (string, error) 
 	}
 	var ops []op
 	var done []string
-	ctrs, _, _ := unstructured.NestedSlice(obj.Object, "spec", "template", "spec", "containers")
+	var ctrs []any
+	if wk.Kind == "Pod" || wk.Kind == "Job" {
+		done, err = o.resizeRunning(ctx, wk, func(name string, _ any) string { s, _ := kept[name].(string); return s })
+		if err != nil {
+			return "", err
+		}
+	} else {
+		ctrs, _, _ = unstructured.NestedSlice(obj.Object, "spec", "template", "spec", "containers")
+	}
 	for i, raw := range ctrs {
 		c, _ := raw.(map[string]any)
 		name, _ := c["name"].(string)
@@ -763,6 +775,114 @@ func (o *operator) restore(ctx context.Context, wk workloadKey) (string, error) 
 		return "restore: no recorded limit to put back, opt-in removed", nil
 	}
 	return "restored limits.cpu on " + strings.Join(done, ", "), nil
+}
+
+// raiseRunning raises limits.cpu by RaiseFactor on the running pods of a bare Pod or a Job opted into raising,
+// through the pod resize subresource: neither can take a template change. Removal has no such path (resize never
+// drops a limit or changes the QoS class), so a Pod or Job opted into removal only gets its report.
+func (o *operator) raiseRunning(ctx context.Context, wk workloadKey, hurting []string) (string, error) {
+	rc := o.dyn.Resource(workloadGVR[wk.Kind]).Namespace(wk.Namespace)
+	obj, err := rc.Get(ctx, wk.Name, metav1.GetOptions{})
+	if err != nil {
+		return "", err
+	}
+	ann := o.optIn(ctx, wk.Namespace, obj.GetAnnotations())
+	if ann[v1.RemoveCPULimitAnnotation] == "true" || ann[v1.RaiseCPULimitAnnotation] != "true" {
+		return "", nil
+	}
+	path := []string{"spec", "template", "spec", "containers"}
+	if wk.Kind == "Pod" {
+		path = []string{"spec", "containers"}
+	}
+	if ctrs, _, _ := unstructured.NestedSlice(obj.Object, path...); pinnable(ctrs) {
+		return "", errGuaranteed
+	}
+	kept := map[string]any{}
+	_ = json.Unmarshal([]byte(ann[v1.RemovedCPULimitsAnnotation]), &kept)
+	done, err := o.resizeRunning(ctx, wk, func(name string, limit any) string {
+		if !contains(hurting, name) {
+			return ""
+		}
+		next, err := raised(fmt.Sprint(limit), o.cfg.RaiseFactor)
+		if err != nil {
+			return ""
+		}
+		if _, seen := kept[name]; !seen {
+			kept[name] = limit
+		}
+		return next
+	})
+	if err != nil || len(done) == 0 {
+		return "", err
+	}
+	k, _ := json.Marshal(kept)
+	b, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]any{v1.RemovedCPULimitsAnnotation: string(k)}}})
+	if _, err := rc.Patch(ctx, wk.Name, types.MergePatchType, b, metav1.PatchOptions{}); err != nil {
+		return "", fmt.Errorf("patch %s/%s: %w", wk.Kind, wk.Name, err)
+	}
+	o.removed[wk] = true
+	delete(o.windows, wk)
+	return "raised limits.cpu on running pods: " + strings.Join(done, ", "), nil
+}
+
+// resizeRunning sets limits.cpu on the running pods of a bare Pod or a Job through the resize subresource;
+// to(container, current limit) names the new limit, or "" to leave that container alone.
+func (o *operator) resizeRunning(ctx context.Context, wk workloadKey, to func(string, any) string) ([]string, error) {
+	pc := o.dyn.Resource(workloadGVR["Pod"]).Namespace(wk.Namespace)
+	var pods []unstructured.Unstructured
+	if wk.Kind == "Pod" {
+		p, err := pc.Get(ctx, wk.Name, metav1.GetOptions{})
+		if err != nil {
+			return nil, err
+		}
+		pods = []unstructured.Unstructured{*p}
+	} else {
+		l, err := pc.List(ctx, metav1.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + wk.Name})
+		if err != nil {
+			return nil, err
+		}
+		pods = l.Items
+	}
+	type op struct {
+		Op    string `json:"op"`
+		Path  string `json:"path"`
+		Value any    `json:"value"`
+	}
+	seen := map[string]bool{}
+	var done []string
+	for _, p := range pods {
+		if phase, _, _ := unstructured.NestedString(p.Object, "status", "phase"); phase != "Running" {
+			continue
+		}
+		ctrs, _, _ := unstructured.NestedSlice(p.Object, "spec", "containers")
+		var ops []op
+		for i, raw := range ctrs {
+			c, _ := raw.(map[string]any)
+			name, _ := c["name"].(string)
+			limit, ok, _ := unstructured.NestedFieldNoCopy(c, "resources", "limits", "cpu")
+			next := to(name, limit)
+			if next == "" || next == fmt.Sprint(limit) {
+				continue
+			}
+			if ok {
+				ops = append(ops, op{"replace", fmt.Sprintf("/spec/containers/%d/resources/limits/cpu", i), next})
+			} else {
+				ops = append(ops, op{"add", fmt.Sprintf("/spec/containers/%d/resources/limits", i), map[string]any{"cpu": next}})
+			}
+			if !seen[name] {
+				seen[name] = true
+				done = append(done, fmt.Sprintf("%s (%v to %s)", name, limit, next))
+			}
+		}
+		if len(ops) == 0 {
+			continue
+		}
+		b, _ := json.Marshal(ops)
+		if _, err := pc.Patch(ctx, p.GetName(), types.JSONPatchType, b, metav1.PatchOptions{}, "resize"); err != nil {
+			return done, fmt.Errorf("resize pod %s: %w", p.GetName(), err)
+		}
+	}
+	return done, nil
 }
 
 // optIn returns the workload's annotations with its namespace's remove-cpu-limit and raise-cpu-limit filled in
