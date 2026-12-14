@@ -68,6 +68,14 @@ The removed limit is kept in the `unthrottle.quench-works.com/removed-cpu-limits
 
 A team that must keep a limit can annotate `unthrottle.quench-works.com/raise-cpu-limit=true` instead: each judgement that still finds a container throttled multiplies its limit by `operator.raiseFactor` (1.5, so 500m becomes 750m, then 1130m) and starts that workload's window over, so the next step only sees pods at the new limit. The first limit stays in `removed-cpu-limits`, and `restore=true` puts it back. When both annotations are set, removal wins.
 
+To keep a removed limit from coming back with the next deploy, `unthrottle policy` prints a ValidatingAdmissionPolicy and binding for the containers it fixed (Kubernetes 1.30+, nothing else to install). `--action` is `Warn` by default, or `Deny` or `Audit`:
+
+```bash
+unthrottle policy --action Deny | kubectl apply -f -
+kubectl -n shop set resources deploy/api --limits=cpu=200m
+# ... denied request: unthrottle removed limits.cpu from app in Deployment/shop/api because the limit throttled it
+```
+
 Without the annotation nothing is changed, and the report shows the exact JSON patch it would apply: `kubectl -n shop get throttlereport deployment-api -o jsonpath='{.status.proposedPatch}'`. `operator.remediate=false` takes the patch permission away entirely. A workload whose pods a VerticalPodAutoscaler updates (any mode but `Off` or `Initial`) is left alone even when annotated, and its ThrottleReport names the VPA. So is a Guaranteed pod with whole-core CPU limits, which the static CPU Manager can pin: without the limit it turns Burstable and loses the pinning, and the report says so.
 
 ## Telemetry
@@ -141,6 +149,7 @@ src/api/v1alpha1         ThrottleReport types
 src/internal/agent       per-node sampler and HTTP server
 src/internal/cgroup      cgroup v2 and v1 walker, cpu.stat parser
 src/internal/operator    window, judgement, reports, remediation
+src/internal/policy      unthrottle policy: ValidatingAdmissionPolicy export
 src/internal/telemetry   Prometheus text, OTLP/HTTP, Alertmanager
 src/internal/top         unthrottle top: cAdvisor sampling through the node proxy
 charts/unthrottle        Helm chart, CRD in crds/

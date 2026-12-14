@@ -12,6 +12,10 @@ Shipped first, then what comes next in rough order. Each line is one change some
   (`throttled_time` and `cpuacct.usage`, both nanoseconds) under the same kubepods layout; PSI stays empty (#13).
 - **`unthrottle top`.** Lists the most throttled containers from every kubelet's cAdvisor counters through the
   API server node proxy, two samples `--interval` apart; no install, only list nodes and get nodes/proxy (#14).
+- **`unthrottle policy`.** Prints a ValidatingAdmissionPolicy and binding that deny, warn about or audit a
+  `limits.cpu` coming back on the containers unthrottle fixed. Kubernetes' own admission policies (GA in 1.30)
+  replace the Kyverno or Gatekeeper export: nothing to install, and Kyverno 1.20 no longer runs `kyverno.io/v1`
+  policies (#15).
 
 ## 1.2 (shipped 2026-12-14)
 
@@ -55,7 +59,5 @@ Shipped first, then what comes next in rough order. Each line is one change some
 - **Burst-aware judgement.** Read `nr_bursts` and `burst_usec`; suggest `cpu.max.burst` where the kernel
   supports it instead of removing the limit.
 - **Persisted window.** Seed the window from Prometheus on start so a restart does not forget 10 minutes.
-- **Policy export.** Generate a Kyverno or Gatekeeper policy that blocks new CPU limits on workloads
-  unthrottle had to fix.
 - **Admission warning.** An optional validating webhook that returns a warning (never a denial) when a workload
   sets `limits.cpu` below the p99 usage unthrottle has seen for it.

@@ -68,6 +68,14 @@ kubectl annotate deploy/api unthrottle.quench-works.com/remove-cpu-limit=true
 
 والفريق الذي يجب أن يبقي حدًّا يمكنه وضع `unthrottle.quench-works.com/raise-cpu-limit=true` بدلًا من ذلك: كل حكم يجد الحاوية لا تزال مخنوقة يضرب حدها في `operator.raiseFactor` (القيمة 1.5، فيصبح 500m هو 750m ثم 1130m) ويبدأ نافذة ذلك الحمل من جديد، فلا ترى الخطوة التالية إلا الـ pods بالحد الجديد. يبقى الحد الأول في `removed-cpu-limits`، ويعيده `restore=true`. وإذا وُضعت الـ annotation الاثنتان فالإزالة هي التي تُطبَّق.
 
+لمنع عودة الحد المحذوف مع النشر التالي، يطبع `unthrottle policy` سياسة ValidatingAdmissionPolicy مع ربطها للحاويات التي أصلحها (Kubernetes 1.30 أو أحدث، دون تثبيت أي شيء آخر). قيمة `--action` الافتراضية `Warn`، أو `Deny` أو `Audit`:
+
+```bash
+unthrottle policy --action Deny | kubectl apply -f -
+kubectl -n shop set resources deploy/api --limits=cpu=200m
+# ... denied request: unthrottle removed limits.cpu from app in Deployment/shop/api because the limit throttled it
+```
+
 بدون الـ annotation لا يتغير شيء، ويعرض التقرير الـ JSON patch الذي كان سيطبّقه بالضبط: `kubectl -n shop get throttlereport deployment-api -o jsonpath='{.status.proposedPatch}'`. القيمة `operator.remediate=false` تسحب صلاحية التعديل بالكامل. وحمل العمل الذي يحدّث VerticalPodAutoscaler حاوياته (بأي وضع عدا `Off` أو `Initial`) يبقى كما هو حتى مع الـ annotation، ويذكر ThrottleReport اسم الـ VPA. وكذلك الـ pod من فئة Guaranteed بحدود CPU من أنوية كاملة، التي يستطيع CPU Manager الثابت تثبيتها: فبدون الحد يصبح Burstable ويفقد التثبيت، ويذكر التقرير ذلك.
 
 ## القياس عن بعد
@@ -141,6 +149,7 @@ src/api/v1alpha1         أنواع ThrottleReport
 src/internal/agent       جامع العينات لكل عقدة وخادم HTTP
 src/internal/cgroup      المرور على cgroup v2 وv1 وقراءة cpu.stat
 src/internal/operator    النافذة والحكم والتقارير والإصلاح
+src/internal/policy      أمر unthrottle policy: تصدير ValidatingAdmissionPolicy
 src/internal/telemetry   نص Prometheus وOTLP/HTTP وAlertmanager
 src/internal/top         أمر unthrottle top: عينات cAdvisor عبر وكيل العقدة
 charts/unthrottle        مخطط Helm، والـ CRD في crds/

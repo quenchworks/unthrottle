@@ -68,6 +68,14 @@ El límite quitado se guarda en la anotación `unthrottle.quench-works.com/remov
 
 Un equipo que debe mantener un límite puede anotar `unthrottle.quench-works.com/raise-cpu-limit=true` en su lugar: cada evaluación que aún encuentra un contenedor estrangulado multiplica su límite por `operator.raiseFactor` (1.5, así 500m pasa a 750m y luego a 1130m) y reinicia la ventana de esa carga, de modo que el siguiente paso solo ve pods con el límite nuevo. El primer límite queda en `removed-cpu-limits`, y `restore=true` lo devuelve. Si están las dos anotaciones, gana la eliminación.
 
+Para que un límite eliminado no vuelva con el siguiente despliegue, `unthrottle policy` imprime una ValidatingAdmissionPolicy y su binding para los contenedores corregidos (Kubernetes 1.30+, sin instalar nada más). `--action` es `Warn` por defecto, o `Deny` o `Audit`:
+
+```bash
+unthrottle policy --action Deny | kubectl apply -f -
+kubectl -n shop set resources deploy/api --limits=cpu=200m
+# ... denied request: unthrottle removed limits.cpu from app in Deployment/shop/api because the limit throttled it
+```
+
 Sin la anotación no se cambia nada, y el informe muestra el JSON patch exacto que aplicaría: `kubectl -n shop get throttlereport deployment-api -o jsonpath='{.status.proposedPatch}'`. `operator.remediate=false` retira por completo el permiso de patch. Una carga cuyos pods actualiza un VerticalPodAutoscaler (en cualquier modo salvo `Off` o `Initial`) no se toca aunque esté anotada, y su ThrottleReport nombra el VPA. Lo mismo con un pod Guaranteed con límites de CPU en núcleos enteros, que el CPU Manager estático puede anclar: sin el límite pasa a Burstable y pierde el anclaje, y el informe lo dice.
 
 ## Telemetría
@@ -141,6 +149,7 @@ src/api/v1alpha1         tipos de ThrottleReport
 src/internal/agent       muestreador por nodo y servidor HTTP
 src/internal/cgroup      recorrido de cgroup v2 y v1, parser de cpu.stat
 src/internal/operator    ventana, juicio, informes, remediación
+src/internal/policy      unthrottle policy: exportación como ValidatingAdmissionPolicy
 src/internal/telemetry   texto Prometheus, OTLP/HTTP, Alertmanager
 src/internal/top         unthrottle top: muestreo de cAdvisor por el proxy de nodo
 charts/unthrottle        chart de Helm, CRD en crds/
