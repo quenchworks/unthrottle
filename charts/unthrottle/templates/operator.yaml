@@ -59,7 +59,7 @@ spec:
             {{- include "unthrottle.env" $ | nindent 12 }}
             {{- with .alertmanagerURL }}
             - name: ALERTMANAGER_URL
-              value: {{ . | quote }}
+              value: {{ tpl . $ | quote }}
             {{- end }}
           ports:
             - { name: http, containerPort: {{ .port }} }

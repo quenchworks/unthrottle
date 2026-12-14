@@ -4,7 +4,7 @@
   value: {{ .Values.logLevel | quote }}
 {{- with .Values.otlpEndpoint }}
 - name: OTEL_EXPORTER_OTLP_ENDPOINT
-  value: {{ . | quote }}
+  value: {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
 
