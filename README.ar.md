@@ -55,7 +55,7 @@ kubectl annotate deploy/api unthrottle.quench-works.com/remove-cpu-limit=true
 
 يُحفظ الحد المُزال في الـ annotation المسماة `unthrottle.quench-works.com/removed-cpu-limits`. وللتراجع: `kubectl annotate deploy/api unthrottle.quench-works.com/restore=true`، فيعود الحد وتُزال الموافقة ويسجّل حدث `CPULimitRestored` ذلك.
 
-بدون الـ annotation لا يتغير شيء، ويعرض التقرير الـ JSON patch الذي كان سيطبّقه بالضبط: `kubectl -n shop get throttlereport deployment-api -o jsonpath='{.status.proposedPatch}'`. القيمة `operator.remediate=false` تسحب صلاحية التعديل بالكامل. وحمل العمل الذي يحدّث VerticalPodAutoscaler حاوياته (بأي وضع عدا `Off` أو `Initial`) يبقى كما هو حتى مع الـ annotation، ويذكر ThrottleReport اسم الـ VPA.
+بدون الـ annotation لا يتغير شيء، ويعرض التقرير الـ JSON patch الذي كان سيطبّقه بالضبط: `kubectl -n shop get throttlereport deployment-api -o jsonpath='{.status.proposedPatch}'`. القيمة `operator.remediate=false` تسحب صلاحية التعديل بالكامل. وحمل العمل الذي يحدّث VerticalPodAutoscaler حاوياته (بأي وضع عدا `Off` أو `Initial`) يبقى كما هو حتى مع الـ annotation، ويذكر ThrottleReport اسم الـ VPA. وكذلك الـ pod من فئة Guaranteed (طلبات وحدود cpu والذاكرة متساوية): فبدون الحد يصبح Burstable ويفقد تثبيت المعالجات في CPU Manager الثابت، ويذكر التقرير ذلك.
 
 ## القياس عن بعد
 

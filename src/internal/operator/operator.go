@@ -20,6 +20,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
@@ -42,6 +43,9 @@ var workloadGVR = map[string]schema.GroupVersionResource{
 	"Job":         {Group: "batch", Version: "v1", Resource: "jobs"},
 	"Pod":         {Group: "", Version: "v1", Resource: "pods"},
 }
+
+// errGuaranteed stops remediation of a Guaranteed pod; its text goes into the recommendation.
+var errGuaranteed = errors.New("Guaranteed QoS: without limits.cpu the pods turn Burstable, lose static CPU Manager pinning and are evicted sooner; lower requests.cpu or keep the limit")
 
 var vpaGVR = schema.GroupVersionResource{Group: "autoscaling.k8s.io", Version: "v1", Resource: "verticalpodautoscalers"}
 
@@ -274,7 +278,9 @@ func (o *operator) reconcile(ctx context.Context) error {
 		} else {
 			msg, proposed, err := o.remediate(ctx, wk, st)
 			st.ProposedPatch = proposed
-			if err != nil {
+			if errors.Is(err, errGuaranteed) {
+				st.Recommendation += "; " + err.Error()
+			} else if err != nil {
 				slog.Warn("remediate", "workload", wk, "err", err)
 			} else if msg != "" {
 				st.LastAction = &v1.Action{Time: now.UTC().Format(time.RFC3339), Message: msg}
@@ -548,6 +554,9 @@ func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.Throttle
 		return "", "", err
 	}
 	ctrs, _, _ := unstructured.NestedSlice(obj.Object, "spec", "template", "spec", "containers")
+	if guaranteed(ctrs) {
+		return "", "", errGuaranteed
+	}
 	type op struct {
 		Op    string `json:"op"`
 		Path  string `json:"path"`
@@ -649,6 +658,32 @@ func (o *operator) restore(ctx context.Context, wk workloadKey) (string, error) 
 		return "restore: no recorded limit to put back, opt-in removed", nil
 	}
 	return "restored limits.cpu on " + strings.Join(done, ", "), nil
+}
+
+// guaranteed reports whether pods from these containers get the Guaranteed QoS class: every container sets cpu
+// and memory limits, and any request it sets equals the limit (an unset request defaults to the limit).
+// ponytail: init containers are not checked; a Burstable init container makes the pod Burstable anyway.
+func guaranteed(ctrs []any) bool {
+	if len(ctrs) == 0 {
+		return false
+	}
+	for _, raw := range ctrs {
+		c, _ := raw.(map[string]any)
+		for _, r := range []string{"cpu", "memory"} {
+			lim, ok, _ := unstructured.NestedFieldNoCopy(c, "resources", "limits", r)
+			if !ok {
+				return false
+			}
+			if req, ok, _ := unstructured.NestedFieldNoCopy(c, "resources", "requests", r); ok {
+				l, err1 := resource.ParseQuantity(fmt.Sprint(lim))
+				q, err2 := resource.ParseQuantity(fmt.Sprint(req))
+				if err1 != nil || err2 != nil || l.Cmp(q) != 0 {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 // annotationPath is the JSON pointer to an annotation; "/" in the key is escaped as "~1".

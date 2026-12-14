@@ -9,6 +9,8 @@ Shipped first, then what comes next in rough order. Each line is one change some
 - Dry-run diff: `status.proposedPatch` holds the exact JSON patch a workload would get if it opted in (#8).
 - Restore: the removed limit is kept in an annotation and `restore=true` puts it back and drops the opt-in (#9).
 - Grafana dashboard: `grafanaDashboard.enabled` ships it as a ConfigMap for the Grafana sidecar (#10).
+- Guaranteed QoS guard: no remediation for Guaranteed pods, which would turn Burstable and lose static CPU Manager
+  pinning; the recommendation says why (#11).
 
 ## 1.1 (shipped 2026-12-14)
 
@@ -49,5 +51,3 @@ Shipped first, then what comes next in rough order. Each line is one change some
   the `resize` subresource as well as the workload template, so the fix lands before the next rollout.
 - **Admission warning.** An optional validating webhook that returns a warning (never a denial) when a workload
   sets `limits.cpu` below the p99 usage unthrottle has seen for it.
-- **CPU Manager awareness.** Recognise Guaranteed pods pinned to whole CPUs by the static CPU Manager policy, where
-  the limit cannot be removed without losing the pinning, and say so instead of recommending removal.

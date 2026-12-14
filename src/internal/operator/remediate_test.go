@@ -2,6 +2,7 @@ package operator
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -87,5 +88,23 @@ func TestRestore(t *testing.T) {
 	}
 	if len(d.GetAnnotations()) != 0 || o.removed[wk] {
 		t.Fatalf("annotations left: %v, still tracked: %v", d.GetAnnotations(), o.removed[wk])
+	}
+}
+
+// A Guaranteed pod (every container with equal cpu and memory requests and limits) loses its QoS class and
+// static CPU Manager pinning without the limit, so remediation refuses and says why.
+func TestRemediateGuaranteed(t *testing.T) {
+	d := deployment(true)
+	ctrs, _, _ := unstructured.NestedSlice(d.Object, "spec", "template", "spec", "containers")
+	ctrs[0].(map[string]any)["resources"] = map[string]any{
+		"limits":   map[string]any{"cpu": "2", "memory": "1Gi"},
+		"requests": map[string]any{"cpu": "2000m", "memory": "1Gi"},
+	}
+	_ = unstructured.SetNestedSlice(d.Object, ctrs, "spec", "template", "spec", "containers")
+	o := &operator{cfg: Config{Threshold: 0.05, MinPeriods: 100}, dyn: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), d), removed: map[workloadKey]bool{}}
+	st := v1.ThrottleReportStatus{Containers: []v1.ContainerStatus{{Name: "app", LimitCores: 2, Periods: 1000, ThrottledRatio: 0.5}}}
+	msg, proposed, err := o.remediate(context.Background(), workloadKey{Namespace: "ns", Kind: "Deployment", Name: "web"}, st)
+	if !errors.Is(err, errGuaranteed) || msg != "" || proposed != "" {
+		t.Fatalf("msg=%q proposed=%q err=%v", msg, proposed, err)
 	}
 }
