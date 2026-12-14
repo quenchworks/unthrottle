@@ -286,7 +286,11 @@ func (o *operator) reconcile(ctx context.Context) error {
 			} else if msg != "" {
 				st.LastAction = &v1.Action{Time: now.UTC().Format(time.RFC3339), Message: msg}
 				slog.Info("remediated", "workload", wk, "action", msg)
-				o.event(ctx, wk, corev1.EventTypeNormal, "CPULimitRemoved", msg)
+				reason := "CPULimitRemoved"
+				if strings.HasPrefix(msg, "raised") {
+					reason = "CPULimitRaised"
+				}
+				o.event(ctx, wk, corev1.EventTypeNormal, reason, msg)
 			}
 		}
 		if err := o.writeReport(ctx, wk, st); err != nil {

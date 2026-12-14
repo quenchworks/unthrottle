@@ -68,7 +68,7 @@ kubectl annotate deploy/api unthrottle.quench-works.com/remove-cpu-limit=true
 | PrometheusRule | `prometheusRule.enabled=true` يضيف `CPULimitThrottling` و`UnthrottleAgentMissing`. |
 | Alertmanager | مع `operator.alertmanagerURL` يرسل الـ operator تنبيه `CPULimitThrottling` بنفسه، تنبيه لكل حاوية مخنوقة، ويُغلق عندما يتوقف الخنق. |
 | OpenTelemetry | `otlpEndpoint` يدفع المقاييس نفسها عبر OTLP/HTTP إلى collector. |
-| أحداث Kubernetes | `CPUThrottled` عندما يبدأ خنق حمل عمل، و`CPULimitRemoved` عندما يزيل الـ operator حدًا. |
+| أحداث Kubernetes | `CPUThrottled` عندما يبدأ خنق حمل عمل، و`CPULimitRemoved` أو `CPULimitRaised` عندما يزيل الـ operator حدًا أو يرفعه، و`CPULimitRestored` عندما يعيده. |
 
 ## الإعدادات
 

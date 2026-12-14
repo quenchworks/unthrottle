@@ -68,7 +68,7 @@ Sin la anotación no se cambia nada, y el informe muestra el JSON patch exacto q
 | PrometheusRule | `prometheusRule.enabled=true` añade `CPULimitThrottling` y `UnthrottleAgentMissing`. |
 | Alertmanager | Con `operator.alertmanagerURL` el operator publica él mismo `CPULimitThrottling`, una alerta por contenedor estrangulado, resuelta cuando para. |
 | OpenTelemetry | `otlpEndpoint` envía las mismas métricas por OTLP/HTTP a un collector. |
-| Eventos de Kubernetes | `CPUThrottled` cuando una carga empieza a estar estrangulada, `CPULimitRemoved` cuando el operator quita un límite. |
+| Eventos de Kubernetes | `CPUThrottled` cuando una carga empieza a estar estrangulada, `CPULimitRemoved` o `CPULimitRaised` cuando el operator quita o sube un límite, `CPULimitRestored` cuando lo devuelve. |
 
 ## Configuración
 

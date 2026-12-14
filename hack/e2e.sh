@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Waits for the operator to report the sample Deployment as throttled and then to remove its CPU limit.
+# Waits for the operator to report the sample Deployment as throttled and remove its CPU limit, then for a second
+# one opted into raising to get 1.5 times its limit and, on restore, the old limit back.
 set -euo pipefail
 deadline=$((SECONDS + ${E2E_TIMEOUT:-600}))
 ns=unthrottle-system
@@ -19,6 +20,9 @@ diag() {
   done
 }
 fail() { echo "$1"; diag; exit 1; }
+limit() { kubectl get deploy "$1" -o jsonpath='{.spec.template.spec.containers[0].resources.limits.cpu}'; }
+sed -e 's/name: burn$/name: burn-raise/' -e 's/app: burn }/app: burn-raise }/g' -e 's|remove-cpu-limit: "true"|raise-cpu-limit: "true"|' \
+  examples/throttled-deployment.yaml | kubectl apply -f -
 # Throttled shows in the recommendation only until the operator acts, which can fall between two polls; lastAction
 # records the removal that only a throttled judgement triggers, so either one proves the judgement.
 judged() {
@@ -40,4 +44,19 @@ req=$(kubectl get deploy burn -o jsonpath='{.spec.template.spec.containers[0].re
 for reason in CPUThrottled CPULimitRemoved; do
   [[ -n "$(kubectl get events --field-selector reason=$reason,involvedObject.name=burn -o name)" ]] || { echo "no $reason event"; kubectl get events; exit 1; }
 done
-echo "e2e ok: report written, events recorded, limits.cpu removed, requests.cpu=$req"
+kubectl delete deploy burn --wait=false
+# 200m steps to 300m, then 450m, 680m: a refilled window can take a second step between two polls
+until [[ " 300m 450m 680m 1020m " == *" $(limit burn-raise) "* ]]; do
+  ((SECONDS < deadline)) || { kubectl get deploy burn-raise -o yaml; fail "limit not raised"; }
+  sleep 10
+done
+raised=$(limit burn-raise)
+[[ -n "$(kubectl get events --field-selector reason=CPULimitRaised,involvedObject.name=burn-raise -o name)" ]] || { echo "no CPULimitRaised event"; kubectl get events; exit 1; }
+req=$(kubectl get deploy burn-raise -o jsonpath='{.spec.template.spec.containers[0].resources.requests.cpu}')
+[[ "$req" == 200m ]] || { echo "raised: requests.cpu is $req, want 200m"; exit 1; }
+kubectl annotate deploy burn-raise unthrottle.quench-works.com/restore=true
+until [[ "$(limit burn-raise)" == 200m ]]; do
+  ((SECONDS < deadline)) || { kubectl get deploy burn-raise -o yaml; fail "restore did not put 200m back"; }
+  sleep 10
+done
+echo "e2e ok: report written, events recorded, limits.cpu removed (requests.cpu=200m), raised 200m to $raised and restored"

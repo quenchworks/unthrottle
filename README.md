@@ -68,7 +68,7 @@ Without the annotation nothing is changed, and the report shows the exact JSON p
 | PrometheusRule | `prometheusRule.enabled=true` adds `CPULimitThrottling` and `UnthrottleAgentMissing`. |
 | Alertmanager | `operator.alertmanagerURL` makes the operator post `CPULimitThrottling` itself, one alert per throttled container, resolved when it stops. |
 | OpenTelemetry | `otlpEndpoint` pushes the same metrics over OTLP/HTTP to a collector. |
-| Kubernetes Events | `CPUThrottled` when a workload starts being throttled, `CPULimitRemoved` when the operator lifts a limit. |
+| Kubernetes Events | `CPUThrottled` when a workload starts being throttled, `CPULimitRemoved` or `CPULimitRaised` when the operator lifts or raises a limit, `CPULimitRestored` when it puts one back. |
 
 ## Configuration
 
