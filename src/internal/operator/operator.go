@@ -6,6 +6,7 @@ package operator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -25,6 +26,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/leaderelection"
+	"k8s.io/client-go/tools/leaderelection/resourcelock"
 
 	v1 "github.com/quenchworks/unthrottle/src/api/v1alpha1"
 	"github.com/quenchworks/unthrottle/src/internal/report"
@@ -60,6 +63,12 @@ type Config struct {
 	Namespaces        []string
 	ExcludeNamespaces []string
 	Version           string
+	// LeaderElect makes replicas share one Lease (LeaseNamespace/LeaseName); only the holder reconciles. Identity
+	// names this replica in the Lease, normally the pod name.
+	LeaderElect    bool
+	LeaseNamespace string
+	LeaseName      string
+	Identity       string
 }
 
 type workloadKey struct{ Namespace, Kind, Name string }
@@ -95,8 +104,9 @@ type operator struct {
 	metrics []telemetry.Point
 }
 
-// Run reconciles every Interval until ctx ends. ponytail: one replica, no leader election; add a Lease if it
-// ever runs with more than one.
+// Run serves /metrics and /healthz and reconciles every Interval until ctx ends. With LeaderElect it reconciles
+// only while it holds the Lease; a replica that loses it returns an error so the pod restarts with an empty
+// window instead of acting on numbers another replica has moved past.
 func Run(ctx context.Context, cfg Config, kube kubernetes.Interface, dyn dynamic.Interface) error {
 	o := &operator{
 		cfg: cfg, kube: kube, dyn: dyn, http: &http.Client{Timeout: 5 * time.Second},
@@ -113,8 +123,42 @@ func Run(ctx context.Context, cfg Config, kube kubernetes.Interface, dyn dynamic
 		}
 	}()
 	defer srv.Close()
-	slog.Info("operator running", "agents", cfg.AgentNamespace+"/"+cfg.AgentSelector, "window", cfg.Window, "threshold", cfg.Threshold)
-	t := time.NewTicker(cfg.Interval)
+	slog.Info("operator running", "agents", cfg.AgentNamespace+"/"+cfg.AgentSelector, "window", cfg.Window, "threshold", cfg.Threshold, "leaderElect", cfg.LeaderElect)
+	if !cfg.LeaderElect {
+		o.loop(ctx)
+		return nil
+	}
+	var lost bool
+	le, err := leaderelection.NewLeaderElector(leaderelection.LeaderElectionConfig{
+		Lock: &resourcelock.LeaseLock{
+			LeaseMeta:  metav1.ObjectMeta{Namespace: cfg.LeaseNamespace, Name: cfg.LeaseName},
+			Client:     kube.CoordinationV1(),
+			LockConfig: resourcelock.ResourceLockConfig{Identity: cfg.Identity},
+		},
+		LeaseDuration:   15 * time.Second,
+		RenewDeadline:   10 * time.Second,
+		RetryPeriod:     2 * time.Second,
+		ReleaseOnCancel: true,
+		Callbacks: leaderelection.LeaderCallbacks{
+			OnStartedLeading: func(ctx context.Context) {
+				slog.Info("leading", "lease", cfg.LeaseNamespace+"/"+cfg.LeaseName, "identity", cfg.Identity)
+				o.loop(ctx)
+			},
+			OnStoppedLeading: func() { lost = ctx.Err() == nil },
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("leader election: %w", err)
+	}
+	le.Run(ctx)
+	if lost {
+		return errors.New("lost the leader lease")
+	}
+	return nil
+}
+
+func (o *operator) loop(ctx context.Context) {
+	t := time.NewTicker(o.cfg.Interval)
 	defer t.Stop()
 	for {
 		if err := o.reconcile(ctx); err != nil {
@@ -122,7 +166,7 @@ func Run(ctx context.Context, cfg Config, kube kubernetes.Interface, dyn dynamic
 		}
 		select {
 		case <-ctx.Done():
-			return nil
+			return
 		case <-t.C:
 		}
 	}

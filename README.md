@@ -20,7 +20,7 @@ A container with `limits.cpu` gets a CFS quota: once it spends its share of a 10
 <p align="center"><img src=".github/assets/flow.svg" alt="Flow: measure, judge, report, opt in, fix." width="860"></p>
 
 - **agent**, one per node: reads `nr_periods`, `nr_throttled`, `throttled_usec` and `usage_usec` from every container cgroup, plus the PSI stall totals in `cpu.pressure` when the kernel has PSI on, read-only and unprivileged. Serves Prometheus `/metrics` and a JSON `/report`.
-- **operator**, one replica: collects every agent's report, rolls containers up to their Deployment, StatefulSet, DaemonSet or Job, and judges each container over a sliding window (10 minutes by default).
+- **operator**, one replica by default (`operator.replicas: 2` or more elects a leader through a Lease, so a standby takes over in about 15 s): collects every agent's report, rolls containers up to their Deployment, StatefulSet, DaemonSet or Job, and judges each container over a sliding window (10 minutes by default).
 
 A container counts as **throttled** when its CPU limit paused it in at least 5% of the periods it wanted to run, over at least 300 periods (30 s of runnable time). Both are flags. Each report also gives the stall per throttled period (`throttled_usec / nr_throttled`): how long a request waits every time it hits the limit.
 

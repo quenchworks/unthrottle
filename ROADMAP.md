@@ -21,6 +21,8 @@ Shipped first, then what comes next in rough order. Each line is one change some
   `unthrottle_workload_stall_per_throttled_period_seconds` metric (#3).
 - PSI: `cpu.pressure` some and full per container, `cpuPressureSome`/`cpuPressureFull` in the ThrottleReport,
   agent counters and an operator gauge; skipped where PSI is off (#4).
+- Leader election: `operator.replicas` above 1 shares a Lease, only the holder reconciles, the e2e runs two
+  replicas (#5).
 - Fix: `unthrottle_workload_cpu_usage_cores` divided the per-pod average by the pod count a second time.
 - Scan reuses one buffer for paths: 23% fewer allocations per scan despite reading one more file.
 
@@ -34,7 +36,6 @@ Shipped first, then what comes next in rough order. Each line is one change some
 - **Burst-aware judgement.** Read `nr_bursts` and `burst_usec`; suggest `cpu.max.burst` where the kernel
   supports it instead of removing the limit.
 - **cgroup v1.** Optional reader for `cpu,cpuacct` on Amazon Linux 2 and unconverted RHEL 8 nodes.
-- **Leader election.** A Lease so the operator can run two replicas.
 - **Persisted window.** Seed the window from Prometheus on start so a restart does not forget 10 minutes.
 - **CLI report.** `unthrottle top` prints the most throttled workloads from the cluster, no install needed.
 - **Grafana dashboard** shipped as a ConfigMap with the chart.

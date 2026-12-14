@@ -2,6 +2,8 @@
 agent:
   interval: 5s
 operator:
+  # Two replicas: the e2e passes only if leader election hands the work to exactly one of them.
+  replicas: 2
   interval: 10s
   window: 2m
   minPeriods: 100
