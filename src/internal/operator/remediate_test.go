@@ -141,3 +141,48 @@ func TestRemediateRaise(t *testing.T) {
 		}
 	}
 }
+
+// A namespace annotated remove-cpu-limit opts in its workloads; a workload's own "false" opts it out, and restore
+// writes that "false" so the namespace does not take the limit away again.
+func TestNamespaceOptIn(t *testing.T) {
+	ns := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{
+		"name": "ns", "annotations": map[string]any{v1.RemoveCPULimitAnnotation: "true"}}}}
+	wk := workloadKey{Namespace: "ns", Kind: "Deployment", Name: "web"}
+	st := v1.ThrottleReportStatus{Containers: []v1.ContainerStatus{{Name: "app", LimitCores: 0.5, Periods: 1000, ThrottledRatio: 0.5}}}
+	for _, optOut := range []bool{false, true} {
+		d := deployment(false)
+		if optOut {
+			d.SetAnnotations(map[string]string{v1.RemoveCPULimitAnnotation: "false"})
+		}
+		dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), d, ns)
+		o := &operator{cfg: Config{Threshold: 0.05, MinPeriods: 100}, dyn: dyn, removed: map[workloadKey]bool{}}
+		msg, proposed, err := o.remediate(context.Background(), wk, st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if optOut != (msg == "" && proposed != "") || !optOut && !strings.HasPrefix(msg, "removed limits.cpu from app") {
+			t.Fatalf("opt-out=%v: msg=%q proposed=%q", optOut, msg, proposed)
+		}
+		if optOut {
+			continue
+		}
+		got, _ := dyn.Resource(workloadGVR["Deployment"]).Namespace("ns").Get(context.Background(), "web", metav1.GetOptions{})
+		ann := got.GetAnnotations()
+		ann[v1.RestoreAnnotation] = "true"
+		got.SetAnnotations(ann)
+		if _, err := dyn.Resource(workloadGVR["Deployment"]).Namespace("ns").Update(context.Background(), got, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		o.nsOptIn = nil
+		if _, err := o.restore(context.Background(), wk); err != nil {
+			t.Fatal(err)
+		}
+		got, _ = dyn.Resource(workloadGVR["Deployment"]).Namespace("ns").Get(context.Background(), "web", metav1.GetOptions{})
+		if v := got.GetAnnotations()[v1.RemoveCPULimitAnnotation]; v != "false" {
+			t.Fatalf("after restore under a namespace opt-in, remove-cpu-limit is %q, want false", v)
+		}
+		if msg, _, _ := o.remediate(context.Background(), wk, st); msg != "" {
+			t.Fatalf("restored workload remediated again: %q", msg)
+		}
+	}
+}

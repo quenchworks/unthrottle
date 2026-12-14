@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Waits for the operator to report the sample Deployment as throttled and remove its CPU limit, then for a second
-# one opted into raising to get 1.5 times its limit and, on restore, the old limit back. Last, a restarted
+# one opted into raising to get 1.5 times its limit and, on restore, the old limit back, and for a Deployment in a
+# namespace annotated remove-cpu-limit to lose its limit without an annotation of its own. Last, a restarted
 # operator has to seed its window from the report-only workload's ThrottleReport.
 set -euo pipefail
 deadline=$((SECONDS + ${E2E_TIMEOUT:-600}))
@@ -26,6 +27,10 @@ sed -e 's/name: burn$/name: burn-raise/' -e 's/app: burn }/app: burn-raise }/g' 
   examples/throttled-deployment.yaml | kubectl apply -f -
 sed -e 's/name: burn$/name: burn-watch/' -e 's/app: burn }/app: burn-watch }/g' -e '/remove-cpu-limit: "true"/d' \
   examples/throttled-deployment.yaml | kubectl apply -f -
+# opted in by its namespace only
+kubectl create namespace optin --dry-run=client -o yaml | kubectl apply -f -
+kubectl annotate --overwrite namespace optin unthrottle.quench-works.com/remove-cpu-limit=true
+sed -e '/remove-cpu-limit: "true"/d' examples/throttled-deployment.yaml | kubectl -n optin apply -f -
 # Throttled shows in the recommendation only until the operator acts, which can fall between two polls; lastAction
 # records the removal that only a throttled judgement triggers, so either one proves the judgement.
 judged() {
@@ -48,6 +53,11 @@ for reason in CPUThrottled CPULimitRemoved; do
   [[ -n "$(kubectl get events --field-selector reason=$reason,involvedObject.name=burn -o name)" ]] || { echo "no $reason event"; kubectl get events; exit 1; }
 done
 kubectl delete deploy burn --wait=false
+until [[ -z "$(kubectl -n optin get deploy burn -o jsonpath='{.spec.template.spec.containers[0].resources.limits.cpu}')" ]]; do
+  ((SECONDS < deadline)) || { kubectl -n optin get deploy burn -o yaml; fail "namespace opt-in did not remove the limit"; }
+  sleep 10
+done
+kubectl delete namespace optin --wait=false
 # 200m steps to 300m, then 450m, 680m: a refilled window can take a second step between two polls
 until [[ " 300m 450m 680m 1020m " == *" $(limit burn-raise) "* ]]; do
   ((SECONDS < deadline)) || { kubectl get deploy burn-raise -o yaml; fail "limit not raised"; }
@@ -71,4 +81,4 @@ until grep -q '"msg":"seeded window","workloads":[1-9]' <<<"$(oplogs)"; do
   sleep 5
 done
 ! grep -q 'seed window from ThrottleReports' <<<"$(oplogs)" || fail "seed failed"
-echo "e2e ok: report written, events recorded, limits.cpu removed (requests.cpu=200m), raised 200m to $raised and restored, window seeded after a restart"
+echo "e2e ok: report written, events recorded, limits.cpu removed (requests.cpu=200m), raised 200m to $raised and restored, namespace opt-in removed a limit, window seeded after a restart"

@@ -36,6 +36,8 @@ import (
 	"github.com/quenchworks/unthrottle/src/internal/telemetry"
 )
 
+var namespaceGVR = schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
+
 var workloadGVR = map[string]schema.GroupVersionResource{
 	"Deployment":  {Group: "apps", Version: "v1", Resource: "deployments"},
 	"StatefulSet": {Group: "apps", Version: "v1", Resource: "statefulsets"},
@@ -115,6 +117,8 @@ type operator struct {
 
 	// selected holds the namespaces NamespaceSelector matched at the start of this reconcile.
 	selected map[string]bool
+	// nsOptIn caches each namespace's opt-in annotations for one reconcile.
+	nsOptIn map[string]map[string]string
 	// removed holds the workloads whose limits the operator removed, the only ones restore has to check.
 	removed map[workloadKey]bool
 }
@@ -251,6 +255,7 @@ func (o *operator) reconcile(ctx context.Context) error {
 	if err := o.selectNamespaces(ctx); err != nil {
 		return err
 	}
+	o.nsOptIn = map[string]map[string]string{}
 	now := time.Now()
 	seen := map[string]bool{}
 	for _, r := range o.fetchAll(ctx, agents.Items) {
@@ -625,7 +630,7 @@ func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.Throttle
 		Path  string `json:"path"`
 		Value any    `json:"value,omitempty"`
 	}
-	ann := obj.GetAnnotations()
+	ann := o.optIn(ctx, wk.Namespace, obj.GetAnnotations())
 	raise := ann[v1.RemoveCPULimitAnnotation] != "true" && ann[v1.RaiseCPULimitAnnotation] == "true"
 	var ops []op
 	var done []string
@@ -668,6 +673,10 @@ func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.Throttle
 		return "", "", nil
 	}
 	b, _ := json.Marshal(kept)
+	if obj.GetAnnotations() == nil {
+		// opted in by its namespace, so the workload may carry no annotations at all
+		ops = append(ops, op{Op: "add", Path: "/metadata/annotations", Value: map[string]any{}})
+	}
 	ops = append(ops, op{Op: "add", Path: annotationPath(v1.RemovedCPULimitsAnnotation), Value: string(b)})
 	b, _ = json.Marshal(ops)
 	if ann[v1.RemoveCPULimitAnnotation] != "true" && !raise {
@@ -736,8 +745,12 @@ func (o *operator) restore(ctx context.Context, wk workloadKey) (string, error) 
 		}
 		done = append(done, fmt.Sprintf("%s (%v)", name, limit))
 	}
+	nsAnn := o.namespaceOptIn(ctx, wk.Namespace)
 	for _, k := range []string{v1.RestoreAnnotation, v1.RemovedCPULimitsAnnotation, v1.RemoveCPULimitAnnotation, v1.RaiseCPULimitAnnotation} {
-		if _, ok := ann[k]; ok {
+		if nsAnn[k] == "true" {
+			// dropping the key would hand the workload back to its namespace's opt-in
+			ops = append(ops, op{Op: "add", Path: annotationPath(k), Value: "false"})
+		} else if _, ok := ann[k]; ok {
 			ops = append(ops, op{Op: "remove", Path: annotationPath(k)})
 		}
 	}
@@ -750,6 +763,42 @@ func (o *operator) restore(ctx context.Context, wk workloadKey) (string, error) 
 		return "restore: no recorded limit to put back, opt-in removed", nil
 	}
 	return "restored limits.cpu on " + strings.Join(done, ", "), nil
+}
+
+// optIn returns the workload's annotations with its namespace's remove-cpu-limit and raise-cpu-limit filled in
+// where the workload sets neither value itself, so "false" on a workload opts it out of a namespace opt-in.
+func (o *operator) optIn(ctx context.Context, ns string, ann map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range ann {
+		out[k] = v
+	}
+	for k, v := range o.namespaceOptIn(ctx, ns) {
+		if _, set := out[k]; !set {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func (o *operator) namespaceOptIn(ctx context.Context, ns string) map[string]string {
+	if m, ok := o.nsOptIn[ns]; ok {
+		return m
+	}
+	m := map[string]string{}
+	if obj, err := o.dyn.Resource(namespaceGVR).Get(ctx, ns, metav1.GetOptions{}); err == nil {
+		for _, k := range []string{v1.RemoveCPULimitAnnotation, v1.RaiseCPULimitAnnotation} {
+			if v, ok := obj.GetAnnotations()[k]; ok {
+				m[k] = v
+			}
+		}
+	} else if !apierrors.IsNotFound(err) {
+		slog.Warn("read namespace opt-in", "namespace", ns, "err", err)
+	}
+	if o.nsOptIn == nil {
+		o.nsOptIn = map[string]map[string]string{}
+	}
+	o.nsOptIn[ns] = m
+	return m
 }
 
 // pinnable reports whether the static CPU Manager can give these pods exclusive CPUs: Guaranteed QoS (every

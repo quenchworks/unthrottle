@@ -7,6 +7,9 @@ Shipped first, then what comes next in rough order. Each line is one change some
 - **Persisted window.** On start, and when a replica takes the Lease, the operator seeds each workload's window
   from its ThrottleReport when the report is younger than the window and no action falls inside it, so a restart
   judges at once instead of after 10 minutes. The report already holds the totals; no Prometheus needed (#16).
+- **Namespace opt-in.** `remove-cpu-limit` or `raise-cpu-limit` on a Namespace opts in every workload there that
+  does not set the annotation itself; a workload's own `false` opts it out, and restore writes that `false` so the
+  namespace does not take the limit again. The operator needs `get` on namespaces (#17).
 - Fix: a workload deleted while its pods drained out of the window logged a remediate warning every interval and
   got an ownerless ThrottleReport that nothing cleaned up. The window is dropped and no report is written.
 

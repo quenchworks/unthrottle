@@ -66,6 +66,8 @@ kubectl annotate deploy/api unthrottle.quench-works.com/remove-cpu-limit=true
 
 يُحفظ الحد المُزال في الـ annotation المسماة `unthrottle.quench-works.com/removed-cpu-limits`. وللتراجع: `kubectl annotate deploy/api unthrottle.quench-works.com/restore=true`، فيعود الحد وتُزال الموافقة ويسجّل حدث `CPULimitRestored` ذلك.
 
+وتسري الـ annotations نفسها على Namespace فتشمل كل حمل فيه لا يحددها بنفسه (`kubectl annotate namespace batch unthrottle.quench-works.com/remove-cpu-limit=true`)، ويستثني `remove-cpu-limit=false` على الحمل نفسه من ذلك. وعند استعادة حمل في هذا الـ namespace تصبح موافقته `false` فيبقى الحد.
+
 والفريق الذي يجب أن يبقي حدًّا يمكنه وضع `unthrottle.quench-works.com/raise-cpu-limit=true` بدلًا من ذلك: كل حكم يجد الحاوية لا تزال مخنوقة يضرب حدها في `operator.raiseFactor` (القيمة 1.5، فيصبح 500m هو 750m ثم 1130m) ويبدأ نافذة ذلك الحمل من جديد، فلا ترى الخطوة التالية إلا الـ pods بالحد الجديد. يبقى الحد الأول في `removed-cpu-limits`، ويعيده `restore=true`. وإذا وُضعت الـ annotation الاثنتان فالإزالة هي التي تُطبَّق.
 
 لمنع عودة الحد المحذوف مع النشر التالي، يطبع `unthrottle policy` سياسة ValidatingAdmissionPolicy مع ربطها للحاويات التي أصلحها (Kubernetes 1.30 أو أحدث، دون تثبيت أي شيء آخر). قيمة `--action` الافتراضية `Warn`، أو `Deny` أو `Audit`:

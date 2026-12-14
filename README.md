@@ -66,6 +66,8 @@ kubectl annotate deploy/api unthrottle.quench-works.com/remove-cpu-limit=true
 
 The removed limit is kept in the `unthrottle.quench-works.com/removed-cpu-limits` annotation. To undo, `kubectl annotate deploy/api unthrottle.quench-works.com/restore=true`: the limit comes back, the opt-in goes, and a `CPULimitRestored` Event records it.
 
+The same annotations on a Namespace opt in every workload in it that does not set them itself (`kubectl annotate namespace batch unthrottle.quench-works.com/remove-cpu-limit=true`); `remove-cpu-limit=false` on a workload keeps it out. Restoring a workload in such a namespace sets its own opt-in to `false`, so the limit stays.
+
 A team that must keep a limit can annotate `unthrottle.quench-works.com/raise-cpu-limit=true` instead: each judgement that still finds a container throttled multiplies its limit by `operator.raiseFactor` (1.5, so 500m becomes 750m, then 1130m) and starts that workload's window over, so the next step only sees pods at the new limit. The first limit stays in `removed-cpu-limits`, and `restore=true` puts it back. When both annotations are set, removal wins.
 
 To keep a removed limit from coming back with the next deploy, `unthrottle policy` prints a ValidatingAdmissionPolicy and binding for the containers it fixed (Kubernetes 1.30+, nothing else to install). `--action` is `Warn` by default, or `Deny` or `Audit`:
