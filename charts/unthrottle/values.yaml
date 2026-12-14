@@ -40,6 +40,9 @@ operator:
   threshold: 0.05
   # Runnable periods (100 ms each) needed in the window before judging or acting.
   minPeriods: 300
+  # Multiplier for limits.cpu on workloads annotated unthrottle.quench-works.com/raise-cpu-limit: "true",
+  # applied once per judgement that still finds them throttled.
+  raiseFactor: 1.5
   # Give the operator patch rights on Deployments, StatefulSets and DaemonSets. It still only touches workloads
   # annotated unthrottle.quench-works.com/remove-cpu-limit: "true". false = report only.
   remediate: true

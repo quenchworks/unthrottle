@@ -61,6 +61,8 @@ type Config struct {
 	Threshold float64
 	// MinPeriods is how many runnable periods the window needs before the operator judges or acts.
 	MinPeriods uint64
+	// RaiseFactor multiplies limits.cpu on workloads opted into raising, once per judgement that finds them hurting.
+	RaiseFactor float64
 	// OTLPEndpoint, when set, receives the per-workload metrics over OTLP/HTTP (http://otel-collector:4318).
 	OTLPEndpoint string
 	// AlertmanagerURL, when set, receives a CPULimitThrottling alert per hurting container (http://alertmanager:9093).
@@ -531,9 +533,10 @@ func anyLimit(cs []v1.ContainerStatus) bool {
 	return false
 }
 
-// remediate removes limits.cpu from hurting containers of an opted-in workload. When a container has no
-// requests.cpu, the limit moves into the request so the pod keeps the CPU it was scheduled with. A workload
-// that has not opted in is left alone, and the JSON patch it would get comes back as proposed instead.
+// remediate removes limits.cpu from hurting containers of an opted-in workload, or raises it by RaiseFactor
+// when the workload opted into raising. When a container has no requests.cpu, the old limit moves into the
+// request so the pod keeps the CPU it was scheduled with. A workload that has not opted in is left alone, and
+// the removal patch it would get comes back as proposed instead.
 func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.ThrottleReportStatus) (msg, proposed string, err error) {
 	if wk.Kind != "Deployment" && wk.Kind != "StatefulSet" && wk.Kind != "DaemonSet" {
 		return "", "", nil
@@ -560,10 +563,12 @@ func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.Throttle
 		Path  string `json:"path"`
 		Value any    `json:"value,omitempty"`
 	}
+	ann := obj.GetAnnotations()
+	raise := ann[v1.RemoveCPULimitAnnotation] != "true" && ann[v1.RaiseCPULimitAnnotation] == "true"
 	var ops []op
 	var done []string
 	kept := map[string]any{}
-	_ = json.Unmarshal([]byte(obj.GetAnnotations()[v1.RemovedCPULimitsAnnotation]), &kept)
+	_ = json.Unmarshal([]byte(ann[v1.RemovedCPULimitsAnnotation]), &kept)
 	for i, raw := range ctrs {
 		c, _ := raw.(map[string]any)
 		name, _ := c["name"].(string)
@@ -582,9 +587,20 @@ func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.Throttle
 			}
 			ops = append(ops, op{Op: "add", Path: base + "/requests/cpu", Value: limit})
 		}
-		ops = append(ops, op{Op: "remove", Path: base + "/limits/cpu"})
-		done = append(done, fmt.Sprintf("%s (limit %v)", name, limit))
-		kept[name] = limit
+		if _, seen := kept[name]; !seen {
+			kept[name] = limit // the original, which restore puts back after any number of raises
+		}
+		if !raise {
+			ops = append(ops, op{Op: "remove", Path: base + "/limits/cpu"})
+			done = append(done, fmt.Sprintf("%s (limit %v)", name, limit))
+			continue
+		}
+		next, err := raised(fmt.Sprint(limit), o.cfg.RaiseFactor)
+		if err != nil {
+			return "", "", fmt.Errorf("%s: %w", name, err)
+		}
+		ops = append(ops, op{Op: "replace", Path: base + "/limits/cpu", Value: next})
+		done = append(done, fmt.Sprintf("%s (%v to %s)", name, limit, next))
 	}
 	if len(ops) == 0 {
 		return "", "", nil
@@ -592,14 +608,30 @@ func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.Throttle
 	b, _ := json.Marshal(kept)
 	ops = append(ops, op{Op: "add", Path: annotationPath(v1.RemovedCPULimitsAnnotation), Value: string(b)})
 	b, _ = json.Marshal(ops)
-	if obj.GetAnnotations()[v1.RemoveCPULimitAnnotation] != "true" {
+	if ann[v1.RemoveCPULimitAnnotation] != "true" && !raise {
 		return "", string(b), nil
 	}
 	if _, err := o.dyn.Resource(workloadGVR[wk.Kind]).Namespace(wk.Namespace).Patch(ctx, wk.Name, types.JSONPatchType, b, metav1.PatchOptions{}); err != nil {
 		return "", "", fmt.Errorf("patch %s/%s: %w", wk.Kind, wk.Name, err)
 	}
 	o.removed[wk] = true
+	if raise {
+		// judge the next step on pods at the new limit only.
+		// ponytail: old pods still rolling out can report into the fresh window and cost one extra step.
+		delete(o.windows, wk)
+		return "raised limits.cpu on " + strings.Join(done, ", "), "", nil
+	}
 	return "removed limits.cpu from " + strings.Join(done, ", "), "", nil
+}
+
+// raised returns limit times factor in millicores, rounded up to 10m.
+func raised(limit string, factor float64) (string, error) {
+	q, err := resource.ParseQuantity(limit)
+	if err != nil {
+		return "", err
+	}
+	m := int64(math.Ceil(float64(q.MilliValue())*factor/10)) * 10
+	return fmt.Sprintf("%dm", m), nil
 }
 
 // restore puts back the limits remediate removed once the workload carries restore=true, and drops the opt-in
@@ -642,7 +674,7 @@ func (o *operator) restore(ctx context.Context, wk workloadKey) (string, error) 
 		}
 		done = append(done, fmt.Sprintf("%s (%v)", name, limit))
 	}
-	for _, k := range []string{v1.RestoreAnnotation, v1.RemovedCPULimitsAnnotation, v1.RemoveCPULimitAnnotation} {
+	for _, k := range []string{v1.RestoreAnnotation, v1.RemovedCPULimitsAnnotation, v1.RemoveCPULimitAnnotation, v1.RaiseCPULimitAnnotation} {
 		if _, ok := ann[k]; ok {
 			ops = append(ops, op{Op: "remove", Path: annotationPath(k)})
 		}
@@ -761,7 +793,7 @@ func (o *operator) writeReport(ctx context.Context, wk workloadKey, st v1.Thrott
 			st.LastAction = &v1.Action{Time: fmt.Sprint(prev["time"]), Message: fmt.Sprint(prev["message"])}
 		}
 	}
-	if st.LastAction != nil && strings.HasPrefix(st.LastAction.Message, "removed limits.cpu") {
+	if st.LastAction != nil && (strings.HasPrefix(st.LastAction.Message, "removed limits.cpu") || strings.HasPrefix(st.LastAction.Message, "raised limits.cpu")) {
 		o.removed[wk] = true // after a restart the report is the only record of what was removed
 	}
 	b, _ := json.Marshal(st)

@@ -17,11 +17,14 @@ func operatorCmd() *cobra.Command {
 	var c operator.Config
 	cmd := &cobra.Command{
 		Use:   "operator",
-		Short: "Cluster-wide: a ThrottleReport per workload, alerts, and opt-in removal of limits.cpu",
+		Short: "Cluster-wide: a ThrottleReport per workload, alerts, and opt-in removal or raising of limits.cpu",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if c.Threshold <= 0 || c.Threshold > 1 {
 				return usageError{fmt.Errorf("--threshold must be in (0, 1], got %g", c.Threshold)}
+			}
+			if c.RaiseFactor <= 1 {
+				return usageError{fmt.Errorf("--raise-factor must be above 1, got %g", c.RaiseFactor)}
 			}
 			kube, dyn, err := clients()
 			if err != nil {
@@ -42,6 +45,7 @@ func operatorCmd() *cobra.Command {
 	f.DurationVar(&c.Interval, "interval", 30*time.Second, "how often to collect and reconcile")
 	f.DurationVar(&c.Window, "window", 10*time.Minute, "how much history a judgement uses")
 	f.Float64Var(&c.Threshold, "threshold", 0.05, "share of runnable CFS periods throttled (0..1) at which a CPU limit counts as hurting")
+	f.Float64Var(&c.RaiseFactor, "raise-factor", 1.5, "multiplier for limits.cpu on workloads annotated raise-cpu-limit, one step per hurting judgement")
 	f.Uint64Var(&c.MinPeriods, "min-periods", 300, "runnable CFS periods (100 ms each) needed in the window before judging or acting")
 	f.StringVar(&c.OTLPEndpoint, "otlp-endpoint", os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"), "OTLP/HTTP endpoint to push metrics to (e.g. http://otel-collector:4318); empty disables")
 	f.StringVar(&c.AlertmanagerURL, "alertmanager-url", os.Getenv("ALERTMANAGER_URL"), "Alertmanager base URL for CPULimitThrottling alerts (e.g. http://alertmanager:9093); empty disables")

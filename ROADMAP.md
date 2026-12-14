@@ -2,6 +2,13 @@
 
 Shipped first, then what comes next in rough order. Each line is one change someone can pick up.
 
+## 1.3 (unreleased)
+
+- **Raise instead of remove.** `unthrottle.quench-works.com/raise-cpu-limit: "true"` multiplies `limits.cpu` by
+  `--raise-factor` (1.5) each time a judgement still finds the container throttled, then starts that workload's
+  window over. Usage is capped at the limit while throttled, so a factor step stands in for "p99 plus headroom".
+  `restore` puts the first limit back.
+
 ## 1.2 (shipped 2026-12-14)
 
 - `operator.namespaceSelector`: watch only namespaces whose labels match, re-read every reconcile (#6).
@@ -38,10 +45,9 @@ Shipped first, then what comes next in rough order. Each line is one change some
 
 ## Next
 
-- **Raise instead of remove.** `unthrottle.quench-works.com/mode: raise` lifts `limits.cpu` to the observed
-  p99 usage plus headroom, for teams that must keep a limit. On running pods this can go through the pod
-  `resize` subresource (stable in Kubernetes 1.35) so it lands before the next rollout; removing a limit cannot,
-  because resize only changes values and never drops a limit or changes the QoS class.
+- **Raise on running pods.** Apply raise-cpu-limit steps through the pod `resize` subresource (stable in
+  Kubernetes 1.35) so they land before the next rollout. Removing a limit cannot go this way: resize only changes
+  values and never drops a limit or changes the QoS class.
 - **Burst-aware judgement.** Read `nr_bursts` and `burst_usec`; suggest `cpu.max.burst` where the kernel
   supports it instead of removing the limit.
 - **cgroup v1.** Optional reader for `cpu,cpuacct` on Amazon Linux 2 and unconverted RHEL 8 nodes.

@@ -117,3 +117,27 @@ func TestPinnable(t *testing.T) {
 		t.Fatal("whole-core Guaranteed pods only")
 	}
 }
+
+// Two raises step 500m to 750m to 1130m, keep the request at the first limit, and leave 500m for restore.
+func TestRemediateRaise(t *testing.T) {
+	wk := workloadKey{Namespace: "ns", Kind: "Deployment", Name: "web"}
+	st := v1.ThrottleReportStatus{Containers: []v1.ContainerStatus{{Name: "app", LimitCores: 0.5, Periods: 1000, ThrottledRatio: 0.5}}}
+	d := deployment(false)
+	d.SetAnnotations(map[string]string{v1.RaiseCPULimitAnnotation: "true"})
+	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), d)
+	o := &operator{cfg: Config{Threshold: 0.05, MinPeriods: 100, RaiseFactor: 1.5}, dyn: dyn, removed: map[workloadKey]bool{}, windows: map[workloadKey]map[string]*series{wk: {}}}
+	for _, want := range []string{"750m", "1130m"} {
+		msg, proposed, err := o.remediate(context.Background(), wk, st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := dyn.Resource(workloadGVR["Deployment"]).Namespace("ns").Get(context.Background(), "web", metav1.GetOptions{})
+		ctr := got.Object["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)
+		limit, _, _ := unstructured.NestedString(ctr, "resources", "limits", "cpu")
+		req, _, _ := unstructured.NestedString(ctr, "resources", "requests", "cpu")
+		kept := got.GetAnnotations()[v1.RemovedCPULimitsAnnotation]
+		if proposed != "" || limit != want || req != "500m" || kept != `{"app":"500m"}` || !strings.HasPrefix(msg, "raised limits.cpu on app") || o.windows[wk] != nil {
+			t.Fatalf("want %s: msg=%q proposed=%q limit=%q request=%q kept=%s", want, msg, proposed, limit, req, kept)
+		}
+	}
+}

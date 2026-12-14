@@ -22,6 +22,10 @@ const RemovedCPULimitsAnnotation = Group + "/removed-cpu-limits"
 // opt-in, so the operator leaves it alone afterwards.
 const RestoreAnnotation = Group + "/restore"
 
+// RaiseCPULimitAnnotation opts a workload into having limits.cpu raised by the operator's raise factor, one
+// step per judgement, while a container stays throttled. remove-cpu-limit wins when both are set.
+const RaiseCPULimitAnnotation = Group + "/raise-cpu-limit"
+
 // KindLabel on a ThrottleReport names the kind of workload it covers.
 const KindLabel = Group + "/kind"
 
