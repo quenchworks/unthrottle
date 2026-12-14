@@ -71,6 +71,14 @@ until [[ "$(limit burn-raise)" == 200m ]]; do
   ((SECONDS < deadline)) || { kubectl get deploy burn-raise -o yaml; fail "restore did not put 200m back"; }
   sleep 10
 done
+# burn-watch still runs at its throttled 200m: an apply that keeps a limit at or below it draws the admission
+# warning, one that raises it does not
+warn() { kubectl set resources deploy burn-watch --limits=cpu="$1" --dry-run=server 2>&1 >/dev/null; }
+until grep -q 'unthrottle: burn.* keep limits.cpu' <<<"$(warn 190m)"; do
+  ((SECONDS < deadline)) || { warn 190m; kubectl get throttlereport deployment-burn-watch -o yaml; fail "no admission warning for a throttled limit"; }
+  sleep 5
+done
+[[ -z "$(warn 2)" ]] || fail "admission warning for a raised limit: $(warn 2)"
 # burn-watch is report-only, so its report is the one a restarted operator can seed its window from
 kubectl -n $ns rollout restart deploy -l app.kubernetes.io/component=operator
 kubectl -n $ns rollout status deploy -l app.kubernetes.io/component=operator --timeout=120s
@@ -80,4 +88,4 @@ until grep -q '"msg":"seeded window","workloads":[1-9]' <<<"$(oplogs)"; do
   sleep 5
 done
 ! grep -q 'seed window from ThrottleReports' <<<"$(oplogs)" || fail "seed failed"
-echo "e2e ok: report written, events recorded, limits.cpu removed (requests.cpu=200m), raised 200m to $raised and restored, namespace opt-in removed a limit, window seeded after a restart"
+echo "e2e ok: report written, events recorded, limits.cpu removed (requests.cpu=200m), raised 200m to $raised and restored, namespace opt-in removed a limit, admission warned on a throttled limit, window seeded after a restart"

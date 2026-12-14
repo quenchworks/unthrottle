@@ -78,6 +78,8 @@ kubectl -n shop set resources deploy/api --limits=cpu=200m
 # ... denied request: unthrottle removed limits.cpu from app in Deployment/shop/api because the limit throttled it
 ```
 
+Para cargas que nadie incluyó, `--set operator.admissionWarning=true` instala una política que lee los ThrottleReports directamente: aplicar un Deployment, StatefulSet o DaemonSet cuyo `limits.cpu` es igual o menor que el límite con el que su informe midió throttling por encima de `operator.threshold` devuelve un aviso con los contenedores. Nunca deniega.
+
 Sin la anotación no se cambia nada, y el informe muestra el JSON patch exacto que aplicaría: `kubectl -n shop get throttlereport deployment-api -o jsonpath='{.status.proposedPatch}'`. `operator.remediate=false` retira por completo el permiso de patch. Una carga cuyos pods actualiza un VerticalPodAutoscaler (en cualquier modo salvo `Off` o `Initial`) no se toca aunque esté anotada, y su ThrottleReport nombra el VPA. Lo mismo con un pod Guaranteed con límites de CPU en núcleos enteros, que el CPU Manager estático puede anclar: sin el límite pasa a Burstable y pierde el anclaje, y el informe lo dice.
 
 ## Telemetría

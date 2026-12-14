@@ -7,3 +7,4 @@ operator:
   interval: 10s
   window: 2m
   minPeriods: 100
+  admissionWarning: true

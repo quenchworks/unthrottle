@@ -78,6 +78,8 @@ kubectl -n shop set resources deploy/api --limits=cpu=200m
 # ... denied request: unthrottle removed limits.cpu from app in Deployment/shop/api because the limit throttled it
 ```
 
+وللأحمال التي لم يوافق عليها أحد، يثبّت `--set operator.admissionWarning=true` سياسة تقرأ تقارير ThrottleReport مباشرة: تطبيق Deployment أو StatefulSet أو DaemonSet قيمة `limits.cpu` فيه تساوي أو تقل عن الحد الذي قاس عنده تقريره خنقًا فوق `operator.threshold` يعيد تحذيرًا يسمّي الحاويات، ولا يرفض الطلب أبدًا.
+
 بدون الـ annotation لا يتغير شيء، ويعرض التقرير الـ JSON patch الذي كان سيطبّقه بالضبط: `kubectl -n shop get throttlereport deployment-api -o jsonpath='{.status.proposedPatch}'`. القيمة `operator.remediate=false` تسحب صلاحية التعديل بالكامل. وحمل العمل الذي يحدّث VerticalPodAutoscaler حاوياته (بأي وضع عدا `Off` أو `Initial`) يبقى كما هو حتى مع الـ annotation، ويذكر ThrottleReport اسم الـ VPA. وكذلك الـ pod من فئة Guaranteed بحدود CPU من أنوية كاملة، التي يستطيع CPU Manager الثابت تثبيتها: فبدون الحد يصبح Burstable ويفقد التثبيت، ويذكر التقرير ذلك.
 
 ## القياس عن بعد

@@ -10,6 +10,9 @@ Shipped first, then what comes next in rough order. Each line is one change some
 - **Namespace opt-in.** `remove-cpu-limit` or `raise-cpu-limit` on a Namespace opts in every workload there that
   does not set the annotation itself; a workload's own `false` opts it out, and restore writes that `false` so the
   namespace does not take the limit again. The operator needs `get` on namespaces (#17).
+- **Admission warning.** `operator.admissionWarning` installs a ValidatingAdmissionPolicy whose param is the
+  workload's own ThrottleReport: an apply that keeps `limits.cpu` at or below the limit measured throttling above
+  the threshold gets a warning, never a denial. The API server reads the reports, so there is no webhook (#18).
 - Fix: a workload deleted while its pods drained out of the window logged a remediate warning every interval and
   got an ownerless ThrottleReport that nothing cleaned up. The window is dropped and no report is written.
 
@@ -70,5 +73,3 @@ Shipped first, then what comes next in rough order. Each line is one change some
   limit cannot go this way: resize never drops a limit or changes the QoS class.
 - **Burst-aware judgement.** Read `nr_bursts` and `burst_usec`. Kubernetes has no field for `cpu.max.burst` yet,
   so this waits for a KEP that lets a pod ask for burst; until then the counters would always read zero.
-- **Admission warning.** An optional validating webhook that returns a warning (never a denial) when a workload
-  sets `limits.cpu` below the p99 usage unthrottle has seen for it.
