@@ -91,8 +91,8 @@ func TestRestore(t *testing.T) {
 	}
 }
 
-// A Guaranteed pod (every container with equal cpu and memory requests and limits) loses its QoS class and
-// static CPU Manager pinning without the limit, so remediation refuses and says why.
+// A Guaranteed pod with whole-core CPU limits can be pinned by the static CPU Manager and would lose that
+// without the limit, so remediation refuses and says why. A fractional limit is never pinned.
 func TestRemediateGuaranteed(t *testing.T) {
 	d := deployment(true)
 	ctrs, _, _ := unstructured.NestedSlice(d.Object, "spec", "template", "spec", "containers")
@@ -106,5 +106,14 @@ func TestRemediateGuaranteed(t *testing.T) {
 	msg, proposed, err := o.remediate(context.Background(), workloadKey{Namespace: "ns", Kind: "Deployment", Name: "web"}, st)
 	if !errors.Is(err, errGuaranteed) || msg != "" || proposed != "" {
 		t.Fatalf("msg=%q proposed=%q err=%v", msg, proposed, err)
+	}
+}
+
+func TestPinnable(t *testing.T) {
+	ctr := func(cpu string) any {
+		return map[string]any{"resources": map[string]any{"limits": map[string]any{"cpu": cpu, "memory": "64Mi"}}}
+	}
+	if !pinnable([]any{ctr("2")}) || pinnable([]any{ctr("200m")}) || pinnable([]any{ctr("2"), ctr("1500m")}) {
+		t.Fatal("whole-core Guaranteed pods only")
 	}
 }

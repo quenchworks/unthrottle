@@ -44,8 +44,8 @@ var workloadGVR = map[string]schema.GroupVersionResource{
 	"Pod":         {Group: "", Version: "v1", Resource: "pods"},
 }
 
-// errGuaranteed stops remediation of a Guaranteed pod; its text goes into the recommendation.
-var errGuaranteed = errors.New("Guaranteed QoS: without limits.cpu the pods turn Burstable, lose static CPU Manager pinning and are evicted sooner; lower requests.cpu or keep the limit")
+// errGuaranteed stops remediation of a pod the static CPU Manager can pin; its text goes into the recommendation.
+var errGuaranteed = errors.New("Guaranteed QoS with whole-core CPU: without limits.cpu the pods turn Burstable and lose static CPU Manager pinning; lower requests.cpu or keep the limit")
 
 var vpaGVR = schema.GroupVersionResource{Group: "autoscaling.k8s.io", Version: "v1", Resource: "verticalpodautoscalers"}
 
@@ -554,7 +554,7 @@ func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.Throttle
 		return "", "", err
 	}
 	ctrs, _, _ := unstructured.NestedSlice(obj.Object, "spec", "template", "spec", "containers")
-	if guaranteed(ctrs) {
+	if pinnable(ctrs) {
 		return "", "", errGuaranteed
 	}
 	type op struct {
@@ -660,10 +660,10 @@ func (o *operator) restore(ctx context.Context, wk workloadKey) (string, error) 
 	return "restored limits.cpu on " + strings.Join(done, ", "), nil
 }
 
-// guaranteed reports whether pods from these containers get the Guaranteed QoS class: every container sets cpu
-// and memory limits, and any request it sets equals the limit (an unset request defaults to the limit).
-// ponytail: init containers are not checked; a Burstable init container makes the pod Burstable anyway.
-func guaranteed(ctrs []any) bool {
+// pinnable reports whether the static CPU Manager can give these pods exclusive CPUs: Guaranteed QoS (every
+// container sets cpu and memory limits, and any request equals its limit; an unset request defaults to it) with
+// whole-core CPU limits. ponytail: init containers are not checked.
+func pinnable(ctrs []any) bool {
 	if len(ctrs) == 0 {
 		return false
 	}
@@ -674,10 +674,13 @@ func guaranteed(ctrs []any) bool {
 			if !ok {
 				return false
 			}
+			l, err := resource.ParseQuantity(fmt.Sprint(lim))
+			if err != nil || r == "cpu" && l.MilliValue()%1000 != 0 {
+				return false
+			}
 			if req, ok, _ := unstructured.NestedFieldNoCopy(c, "resources", "requests", r); ok {
-				l, err1 := resource.ParseQuantity(fmt.Sprint(lim))
-				q, err2 := resource.ParseQuantity(fmt.Sprint(req))
-				if err1 != nil || err2 != nil || l.Cmp(q) != 0 {
+				q, err := resource.ParseQuantity(fmt.Sprint(req))
+				if err != nil || l.Cmp(q) != 0 {
 					return false
 				}
 			}

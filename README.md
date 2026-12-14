@@ -55,7 +55,7 @@ kubectl annotate deploy/api unthrottle.quench-works.com/remove-cpu-limit=true
 
 The removed limit is kept in the `unthrottle.quench-works.com/removed-cpu-limits` annotation. To undo, `kubectl annotate deploy/api unthrottle.quench-works.com/restore=true`: the limit comes back, the opt-in goes, and a `CPULimitRestored` Event records it.
 
-Without the annotation nothing is changed, and the report shows the exact JSON patch it would apply: `kubectl -n shop get throttlereport deployment-api -o jsonpath='{.status.proposedPatch}'`. `operator.remediate=false` takes the patch permission away entirely. A workload whose pods a VerticalPodAutoscaler updates (any mode but `Off` or `Initial`) is left alone even when annotated, and its ThrottleReport names the VPA. So is a Guaranteed pod (equal cpu and memory requests and limits): without the limit it turns Burstable and loses static CPU Manager pinning, and the report says so.
+Without the annotation nothing is changed, and the report shows the exact JSON patch it would apply: `kubectl -n shop get throttlereport deployment-api -o jsonpath='{.status.proposedPatch}'`. `operator.remediate=false` takes the patch permission away entirely. A workload whose pods a VerticalPodAutoscaler updates (any mode but `Off` or `Initial`) is left alone even when annotated, and its ThrottleReport names the VPA. So is a Guaranteed pod with whole-core CPU limits, which the static CPU Manager can pin: without the limit it turns Burstable and loses the pinning, and the report says so.
 
 ## Telemetry
 

@@ -9,8 +9,8 @@ Shipped first, then what comes next in rough order. Each line is one change some
 - Dry-run diff: `status.proposedPatch` holds the exact JSON patch a workload would get if it opted in (#8).
 - Restore: the removed limit is kept in an annotation and `restore=true` puts it back and drops the opt-in (#9).
 - Grafana dashboard: `grafanaDashboard.enabled` ships it as a ConfigMap for the Grafana sidecar (#10).
-- Guaranteed QoS guard: no remediation for Guaranteed pods, which would turn Burstable and lose static CPU Manager
-  pinning; the recommendation says why (#11).
+- CPU Manager guard: no remediation for Guaranteed pods with whole-core CPU limits, which would turn Burstable and
+  lose static CPU Manager pinning; the recommendation says why (#11).
 
 ## 1.1 (shipped 2026-12-14)
 

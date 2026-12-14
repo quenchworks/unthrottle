@@ -55,7 +55,7 @@ kubectl annotate deploy/api unthrottle.quench-works.com/remove-cpu-limit=true
 
 El límite quitado se guarda en la anotación `unthrottle.quench-works.com/removed-cpu-limits`. Para deshacerlo, `kubectl annotate deploy/api unthrottle.quench-works.com/restore=true`: el límite vuelve, la anotación de opt-in desaparece y un evento `CPULimitRestored` lo registra.
 
-Sin la anotación no se cambia nada, y el informe muestra el JSON patch exacto que aplicaría: `kubectl -n shop get throttlereport deployment-api -o jsonpath='{.status.proposedPatch}'`. `operator.remediate=false` retira por completo el permiso de patch. Una carga cuyos pods actualiza un VerticalPodAutoscaler (en cualquier modo salvo `Off` o `Initial`) no se toca aunque esté anotada, y su ThrottleReport nombra el VPA. Lo mismo con un pod Guaranteed (requests y limits de cpu y memoria iguales): sin el límite pasa a Burstable y pierde el anclaje del CPU Manager estático, y el informe lo dice.
+Sin la anotación no se cambia nada, y el informe muestra el JSON patch exacto que aplicaría: `kubectl -n shop get throttlereport deployment-api -o jsonpath='{.status.proposedPatch}'`. `operator.remediate=false` retira por completo el permiso de patch. Una carga cuyos pods actualiza un VerticalPodAutoscaler (en cualquier modo salvo `Off` o `Initial`) no se toca aunque esté anotada, y su ThrottleReport nombra el VPA. Lo mismo con un pod Guaranteed con límites de CPU en núcleos enteros, que el CPU Manager estático puede anclar: sin el límite pasa a Burstable y pierde el anclaje, y el informe lo dice.
 
 ## Telemetría
 
