@@ -74,6 +74,7 @@ Without the annotation nothing is changed. `operator.remediate=false` takes the 
 | `operator.minPeriods` | `300` | Runnable periods needed before judging or acting |
 | `operator.remediate` | `true` | Grant patch rights for opt-in limit removal |
 | `operator.namespaces` / `excludeNamespaces` | `[]` | Namespace filter |
+| `operator.namespaceSelector` | `""` | Only namespaces whose labels match, e.g. `team=payments` |
 | `agent.cgroupRoot` | `/sys/fs/cgroup` | cgroup v2 mount on the node |
 
 The full list is in [charts/unthrottle/values.yaml](charts/unthrottle/values.yaml).

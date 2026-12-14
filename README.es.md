@@ -74,6 +74,7 @@ Sin la anotación no se cambia nada. `operator.remediate=false` retira por compl
 | `operator.minPeriods` | `300` | Periodos ejecutables necesarios antes de juzgar o actuar |
 | `operator.remediate` | `true` | Concede permiso de patch para quitar límites con autorización |
 | `operator.namespaces` / `excludeNamespaces` | `[]` | Filtro de namespaces |
+| `operator.namespaceSelector` | `""` | Solo los namespaces cuyas etiquetas coinciden, p. ej. `team=payments` |
 | `agent.cgroupRoot` | `/sys/fs/cgroup` | Montaje de cgroup v2 en el nodo |
 
 La lista completa está en [charts/unthrottle/values.yaml](charts/unthrottle/values.yaml).

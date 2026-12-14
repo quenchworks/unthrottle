@@ -74,6 +74,7 @@ kubectl annotate deploy/api unthrottle.quench-works.com/remove-cpu-limit=true
 | `operator.minPeriods` | `300` | عدد الفترات المطلوب قبل الحكم أو التصرف |
 | `operator.remediate` | `true` | منح صلاحية التعديل لإزالة الحد عند الموافقة |
 | `operator.namespaces` / `excludeNamespaces` | `[]` | تصفية الـ namespaces |
+| `operator.namespaceSelector` | `""` | فقط الـ namespaces التي تطابق تسمياتها المحدِّد، مثل `team=payments` |
 | `agent.cgroupRoot` | `/sys/fs/cgroup` | مسار cgroup v2 على العقدة |
 
 القائمة الكاملة في [charts/unthrottle/values.yaml](charts/unthrottle/values.yaml).

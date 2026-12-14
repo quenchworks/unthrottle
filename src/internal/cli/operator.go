@@ -47,6 +47,7 @@ func operatorCmd() *cobra.Command {
 	f.StringVar(&c.AlertmanagerURL, "alertmanager-url", os.Getenv("ALERTMANAGER_URL"), "Alertmanager base URL for CPULimitThrottling alerts (e.g. http://alertmanager:9093); empty disables")
 	f.StringSliceVar(&c.Namespaces, "namespaces", nil, "only watch these namespaces (comma-separated); default all")
 	f.StringSliceVar(&c.ExcludeNamespaces, "exclude-namespaces", nil, "never watch these namespaces (comma-separated)")
+	f.StringVar(&c.NamespaceSelector, "namespace-selector", "", "only watch namespaces whose labels match this selector (team=payments)")
 	f.BoolVar(&c.LeaderElect, "leader-elect", false, "share a Lease with other replicas; only the holder reconciles")
 	f.StringVar(&c.LeaseNamespace, "lease-namespace", env("POD_NAMESPACE", "default"), "namespace of the leader Lease")
 	f.StringVar(&c.LeaseName, "lease-name", "unthrottle-operator", "name of the leader Lease")

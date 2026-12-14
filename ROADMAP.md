@@ -2,6 +2,10 @@
 
 Shipped first, then what comes next in rough order. Each line is one change someone can pick up.
 
+## Unreleased
+
+- `operator.namespaceSelector`: watch only namespaces whose labels match, re-read every reconcile (#6).
+
 ## 1.1 (shipped 2026-12-14)
 
 - Stall per throttled period in every ThrottleReport, the recommendation and the
@@ -41,7 +45,6 @@ Shipped first, then what comes next in rough order. Each line is one change some
 - **Grafana dashboard** shipped as a ConfigMap with the chart.
 - **Policy export.** Generate a Kyverno or Gatekeeper policy that blocks new CPU limits on workloads
   unthrottle had to fix.
-- **Namespace label selector** in place of a fixed list.
 - **Fix without a restart.** Where the cluster supports in-place pod resize, lift the limit on running pods through
   the `resize` subresource as well as the workload template, so the fix lands before the next rollout.
 - **Stay out of a VPA's way.** Skip, or only report on, workloads whose CPU a VerticalPodAutoscaler in `Auto` or

@@ -1,9 +1,14 @@
 package operator
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
 
 	v1 "github.com/quenchworks/unthrottle/src/api/v1alpha1"
 )
@@ -75,5 +80,19 @@ func TestWatched(t *testing.T) {
 	}
 	if all := (&operator{}); !all.watched("anything") {
 		t.Fatal("empty include list must watch every namespace")
+	}
+}
+
+func TestNamespaceSelector(t *testing.T) {
+	kube := fake.NewClientset(
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "a", Labels: map[string]string{"unthrottle": "on"}}},
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "b"}},
+	)
+	o := &operator{cfg: Config{NamespaceSelector: "unthrottle=on"}, kube: kube}
+	if err := o.selectNamespaces(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !o.watched("a") || o.watched("b") {
+		t.Fatal("namespace selector ignored")
 	}
 }

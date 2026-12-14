@@ -28,6 +28,11 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [get, list]
+  {{- if .Values.operator.namespaceSelector }}
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [list]
+  {{- end }}
   - apiGroups: [apps]
     resources: [replicasets]
     verbs: [get]

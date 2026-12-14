@@ -147,6 +147,9 @@
             "type": "string"
           }
         },
+        "namespaceSelector": {
+          "type": "string"
+        },
         "alertmanagerURL": {
           "type": "string"
         },

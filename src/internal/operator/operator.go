@@ -22,6 +22,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
@@ -62,6 +63,8 @@ type Config struct {
 	// Namespaces limits the operator to these namespaces; empty means all. ExcludeNamespaces wins over it.
 	Namespaces        []string
 	ExcludeNamespaces []string
+	// NamespaceSelector, a label selector, further limits the operator to namespaces whose labels match it.
+	NamespaceSelector string
 	Version           string
 	// LeaderElect makes replicas share one Lease (LeaseNamespace/LeaseName); only the holder reconciles. Identity
 	// names this replica in the Lease, normally the pod name.
@@ -102,12 +105,20 @@ type operator struct {
 
 	mu      sync.RWMutex
 	metrics []telemetry.Point
+
+	// selected holds the namespaces NamespaceSelector matched at the start of this reconcile.
+	selected map[string]bool
 }
 
 // Run serves /metrics and /healthz and reconciles every Interval until ctx ends. With LeaderElect it reconciles
 // only while it holds the Lease; a replica that loses it returns an error so the pod restarts with an empty
 // window instead of acting on numbers another replica has moved past.
 func Run(ctx context.Context, cfg Config, kube kubernetes.Interface, dyn dynamic.Interface) error {
+	if cfg.NamespaceSelector != "" {
+		if _, err := labels.Parse(cfg.NamespaceSelector); err != nil {
+			return fmt.Errorf("--namespace-selector: %w", err)
+		}
+	}
 	o := &operator{
 		cfg: cfg, kube: kube, dyn: dyn, http: &http.Client{Timeout: 5 * time.Second},
 		prev: map[string]report.Container{}, prevAt: map[string]time.Time{},
@@ -176,6 +187,9 @@ func (o *operator) reconcile(ctx context.Context) error {
 	agents, err := o.kube.CoreV1().Pods(o.cfg.AgentNamespace).List(ctx, metav1.ListOptions{LabelSelector: o.cfg.AgentSelector})
 	if err != nil {
 		return fmt.Errorf("list agents: %w", err)
+	}
+	if err := o.selectNamespaces(ctx); err != nil {
+		return err
 	}
 	now := time.Now()
 	seen := map[string]bool{}
@@ -615,7 +629,27 @@ func (o *operator) watched(ns string) bool {
 	if contains(o.cfg.ExcludeNamespaces, ns) {
 		return false
 	}
+	if o.cfg.NamespaceSelector != "" && !o.selected[ns] {
+		return false
+	}
 	return len(o.cfg.Namespaces) == 0 || contains(o.cfg.Namespaces, ns)
+}
+
+// selectNamespaces lists the namespaces NamespaceSelector matches, once per reconcile, so a namespace labelled
+// or unlabelled while the operator runs is picked up or dropped on the next tick.
+func (o *operator) selectNamespaces(ctx context.Context) error {
+	if o.cfg.NamespaceSelector == "" {
+		return nil
+	}
+	l, err := o.kube.CoreV1().Namespaces().List(ctx, metav1.ListOptions{LabelSelector: o.cfg.NamespaceSelector})
+	if err != nil {
+		return fmt.Errorf("list namespaces %q: %w", o.cfg.NamespaceSelector, err)
+	}
+	o.selected = make(map[string]bool, len(l.Items))
+	for _, n := range l.Items {
+		o.selected[n.Name] = true
+	}
+	return nil
 }
 
 // event records a Kubernetes Event on the workload, so kubectl describe and event exporters see it.
