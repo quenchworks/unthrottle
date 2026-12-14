@@ -19,7 +19,14 @@ diag() {
   done
 }
 fail() { echo "$1"; diag; exit 1; }
-until [[ "$(kubectl get throttlereport deployment-burn -o jsonpath='{.status.containers[0].recommendation}' 2>/dev/null)" == throttled* ]]; do
+# Throttled shows in the recommendation only until the operator acts, which can fall between two polls; lastAction
+# records the removal that only a throttled judgement triggers, so either one proves the judgement.
+judged() {
+  local r
+  r=$(kubectl get throttlereport deployment-burn -o jsonpath='{.status.containers[0].recommendation}|{.status.lastAction.message}' 2>/dev/null) || return 1
+  [[ "$r" == throttled* || "${r#*|}" == removed\ limits.cpu* ]]
+}
+until judged; do
   ((SECONDS < deadline)) || { kubectl get throttlereports -A -o yaml; fail "no throttled report"; }
   sleep 10
 done
