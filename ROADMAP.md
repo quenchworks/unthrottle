@@ -10,7 +10,7 @@ Shipped first, then what comes next in rough order. Each line is one change some
   own threshold alerted at the wrong level. Alerts are per workload container now; `prometheusRule.threshold` is
   ignored (#25).
 
-## 1.6 (unreleased)
+## 1.6 (shipped 2026-12-15)
 
 - **Namespace threshold.** `throttle-threshold` on a Namespace, a ratio in (0, 1], replaces `--threshold` for its
   workloads: reports, events, alerts and remediation judge against it. Read from the Namespace opt-in cache, so
