@@ -2,7 +2,7 @@
 
 Shipped first, then what comes next in rough order. Each line is one change someone can pick up.
 
-## 1.7 (unreleased)
+## 1.7 (shipped 2026-12-15)
 
 - **Alert at the workload's threshold.** The operator exports `unthrottle_workload_threshold_ratio` and
   `unthrottle_workload_throttling` (its verdict, 0 or 1), and the chart's `CPULimitThrottling` rule fires on the
