@@ -169,7 +169,7 @@ hack/                    e2e assertions, release version counter
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md).
+See [ROADMAP.md](ROADMAP.md) for what comes next and [CHANGELOG.md](CHANGELOG.md) for what each release changed.
 
 ## License
 

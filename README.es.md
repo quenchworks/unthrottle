@@ -169,7 +169,7 @@ hack/                    aserciones e2e, contador de versiones de release
 
 ## Roadmap
 
-Ver [ROADMAP.md](ROADMAP.md).
+Ver [ROADMAP.md](ROADMAP.md) para lo que viene y [CHANGELOG.md](CHANGELOG.md) para lo que cambió en cada versión.
 
 ## Licencia
 

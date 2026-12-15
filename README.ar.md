@@ -169,7 +169,7 @@ hack/                    فحوص e2e وعدّاد إصدارات
 
 ## خارطة الطريق
 
-انظر [ROADMAP.md](ROADMAP.md).
+انظر [ROADMAP.md](ROADMAP.md) لما هو قادم و[CHANGELOG.md](CHANGELOG.md) لما تغيّر في كل إصدار.
 
 ## الرخصة
 
