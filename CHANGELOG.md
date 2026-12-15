@@ -3,6 +3,15 @@
 What changed in each release, newest first. Versions are MAJOR.MINOR.YYYYMMDDNN; a minor can ship more
 than once in a day, and each line names the issue that tracked it. What comes next is in [ROADMAP.md](ROADMAP.md).
 
+## 1.10 (2026-12-15)
+
+- **Kyverno and Gatekeeper export.** `unthrottle policy --format kyverno` prints a `policies.kyverno.io/v1`
+  ValidatingPolicy (Kyverno 1.20+); `--format gatekeeper` prints a ConstraintTemplate on the CEL engine and its
+  Constraint (Gatekeeper 3.16+, `--action Audit` becomes `dryrun`). All three formats carry the same check;
+  `vap` stays the default. Proven on kind against the catalog's Kyverno 1.20 and Gatekeeper 3.23 (#32).
+- **Diagrams.** The architecture and flow diagrams show cgroup v1, per-workload thresholds, raise and restore,
+  the VPA and whole-core skips, Grafana and the admission step; a new one shows the policy export (#32).
+
 ## 1.9 (2026-12-15)
 
 Released as [v1.9.2026121501](https://github.com/quenchworks/unthrottle/releases/tag/v1.9.2026121501).

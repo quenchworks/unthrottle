@@ -2,26 +2,35 @@ package cli
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/spf13/cobra"
 
 	"github.com/quenchworks/unthrottle/src/internal/policy"
 )
 
-var errPolicyAction = errors.New("--action must be Deny, Warn or Audit")
+var (
+	errPolicyAction = errors.New("--action must be Deny, Warn or Audit")
+	errPolicyFormat = errors.New("--format must be vap, kyverno or gatekeeper")
+)
 
 func policyCmd() *cobra.Command {
-	var namespace, action string
+	var namespace, action, format string
 	c := &cobra.Command{
 		Use:   "policy",
-		Short: "Print a ValidatingAdmissionPolicy that keeps removed CPU limits off",
+		Short: "Print an admission policy that keeps removed CPU limits off",
 		Long: "policy finds the containers whose limits.cpu unthrottle removed (the removed-cpu-limits annotation,\n" +
-			"raise mode excluded) and prints a ValidatingAdmissionPolicy and binding that deny, warn about or audit\n" +
-			"a limits.cpu coming back on them. Kubernetes 1.30 or newer; nothing else to install.",
+			"raise mode excluded) and prints a policy that denies, warns about or audits a limits.cpu coming back on\n" +
+			"them. --format vap (default): ValidatingAdmissionPolicy and binding, Kubernetes 1.30+, nothing to install.\n" +
+			"--format kyverno: a policies.kyverno.io/v1 ValidatingPolicy (Kyverno 1.20+). --format gatekeeper: a\n" +
+			"ConstraintTemplate on the CEL engine and its Constraint (Gatekeeper 3.16+; Audit becomes dryrun).",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if action != "Deny" && action != "Warn" && action != "Audit" {
 				return usageError{errPolicyAction}
+			}
+			if !slices.Contains(policy.Formats, format) {
+				return usageError{errPolicyFormat}
 			}
 			_, dyn, err := clients()
 			if err != nil {
@@ -34,7 +43,7 @@ func policyCmd() *cobra.Command {
 			if len(fixed) == 0 {
 				return errors.New("no workload has had its CPU limit removed yet")
 			}
-			b, err := policy.Admission(fixed, action)
+			b, err := policy.Render(fixed, action, format)
 			if err != nil {
 				return err
 			}
@@ -44,5 +53,6 @@ func policyCmd() *cobra.Command {
 	}
 	c.Flags().StringVarP(&namespace, "namespace", "n", "", "only this namespace (default all)")
 	c.Flags().StringVar(&action, "action", "Warn", "Deny, Warn or Audit")
+	c.Flags().StringVar(&format, "format", "vap", "vap, kyverno or gatekeeper")
 	return c
 }

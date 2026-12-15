@@ -7,12 +7,12 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-func TestAdmission(t *testing.T) {
-	b, err := Admission([]Fixed{
+func TestRender(t *testing.T) {
+	b, err := Render([]Fixed{
 		{"Deployment", "shop", "api", "app"},
 		{"Deployment", "shop", "api", "sidecar"},
 		{"StatefulSet", "db", "pg", "postgres"},
-	}, "Deny")
+	}, "Deny", "vap")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,5 +34,30 @@ func TestAdmission(t *testing.T) {
 	}
 	if !strings.Contains(docs[1], "- Deny") || !strings.Contains(docs[1], "policyName: "+Name) {
 		t.Fatalf("binding wrong:\n%s", docs[1])
+	}
+}
+
+func TestRenderEngines(t *testing.T) {
+	fixed := []Fixed{{"Deployment", "shop", "api", "app"}}
+	b, err := Render(fixed, "Deny", "kyverno")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"apiVersion: policies.kyverno.io/v1", "kind: ValidatingPolicy", "- Deny", `{"Deployment/shop/api":["app"]}`} {
+		if !strings.Contains(string(b), want) {
+			t.Fatalf("kyverno: no %q in\n%s", want, b)
+		}
+	}
+	b, err = Render(fixed, "Audit", "gatekeeper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs := strings.Split(string(b), "---\n")
+	if len(docs) != 2 || !strings.Contains(docs[0], "name: unthrottlekeepcpulimitsoff") || !strings.Contains(docs[0], "engine: K8sNativeValidation") ||
+		!strings.Contains(docs[1], "kind: UnthrottleKeepCPULimitsOff") || !strings.Contains(docs[1], "enforcementAction: dryrun") {
+		t.Fatalf("gatekeeper wrong:\n%s", b)
+	}
+	if _, err := Render(fixed, "Deny", "opa"); err == nil {
+		t.Fatal("unknown format accepted")
 	}
 }

@@ -15,9 +15,9 @@ A container with `limits.cpu` gets a CFS quota: once it spends its share of a 10
 
 ## How it works
 
-<p align="center"><img src=".github/assets/architecture.svg" alt="Architecture: an agent DaemonSet reads cpu.stat from cgroup v2 (or v1) on every node; the operator collects the reports and writes ThrottleReports, Events, alerts and OTLP metrics." width="860"></p>
+<p align="center"><img src=".github/assets/architecture.svg" alt="Architecture: an agent DaemonSet reads cpu.stat from cgroup v2 (or v1) on every node; the operator judges each workload against its threshold, writes ThrottleReports and Events, removes or raises opted-in limits, and feeds Prometheus, Grafana, Alertmanager and OTLP." width="860"></p>
 
-<p align="center"><img src=".github/assets/flow.svg" alt="Flow: measure, judge, report, opt in, fix." width="860"></p>
+<p align="center"><img src=".github/assets/flow.svg" alt="Flow: measure, judge, report, opt in, fix, keep." width="860"></p>
 
 - **agent**, one per node: reads `nr_periods`, `nr_throttled`, `throttled_usec` and `usage_usec` from every container cgroup, plus the PSI stall totals in `cpu.pressure` when the kernel has PSI on, read-only and unprivileged. Serves Prometheus `/metrics` and a JSON `/report`.
 - **operator**, one replica by default (`operator.replicas: 2` or more elects a leader through a Lease, so a standby takes over in about 15 s): collects every agent's report, rolls containers up to their Deployment, StatefulSet, DaemonSet or Job, and judges each container over a sliding window (10 minutes by default). On start it seeds each window from the workload's ThrottleReport when that report is younger than the window, so a restart or a new leader does not wait a whole window to judge again.
@@ -83,6 +83,22 @@ unthrottle policy --action Deny | kubectl apply -f -
 kubectl -n shop set resources deploy/api --limits=cpu=200m
 # ... denied request: unthrottle removed limits.cpu from app in Deployment/shop/api because the limit throttled it
 ```
+
+<p align="center"><img src=".github/assets/policy.svg" alt="unthrottle policy lists the fixed workloads and prints the same CEL check as a ValidatingAdmissionPolicy, a Kyverno ValidatingPolicy or a Gatekeeper ConstraintTemplate; the next deploy that sets limits.cpu on a fixed container is denied, warned or audited." width="860"></p>
+
+Already running Kyverno or Gatekeeper? `--format` prints the same check for that engine:
+
+```bash
+# Kyverno 1.20+: a policies.kyverno.io/v1 ValidatingPolicy
+unthrottle policy --format kyverno --action Deny | kubectl apply -f -
+
+# Gatekeeper 3.16+: a ConstraintTemplate on the CEL engine, then its Constraint (apply the template first:
+# the Constraint's kind exists only once Gatekeeper has read it). Audit becomes enforcementAction: dryrun.
+unthrottle policy --format gatekeeper --action Deny > keep-cpu-limits-off.yaml
+kubectl apply -f keep-cpu-limits-off.yaml   # re-run once if the Constraint kind is not there yet
+```
+
+The policy lists the workloads by name, so run it again after unthrottle fixes more of them.
 
 For workloads nobody opted in, `--set operator.admissionWarning=true` installs a policy that reads the ThrottleReports directly: applying a Deployment, StatefulSet or DaemonSet whose `limits.cpu` is at or below the limit its report measured throttling above `operator.threshold` returns a warning naming the containers. It never denies.
 
@@ -159,7 +175,7 @@ src/api/v1alpha1         ThrottleReport types
 src/internal/agent       per-node sampler and HTTP server
 src/internal/cgroup      cgroup v2 and v1 walker, cpu.stat parser
 src/internal/operator    window, judgement, reports, remediation
-src/internal/policy      unthrottle policy: ValidatingAdmissionPolicy export
+src/internal/policy      unthrottle policy: ValidatingAdmissionPolicy, Kyverno and Gatekeeper export
 src/internal/telemetry   Prometheus text, OTLP/HTTP, Alertmanager
 src/internal/top         unthrottle top: cAdvisor sampling through the node proxy
 charts/unthrottle        Helm chart, CRD in crds/
