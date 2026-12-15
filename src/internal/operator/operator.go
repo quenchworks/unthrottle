@@ -119,6 +119,8 @@ type operator struct {
 	selected map[string]bool
 	// nsOptIn caches each namespace's opt-in annotations for one reconcile.
 	nsOptIn map[string]map[string]string
+	// podThreshold holds each workload's pod throttle-threshold annotation, rebuilt every reconcile from the reports.
+	podThreshold map[workloadKey]string
 	// removed holds the workloads whose limits the operator removed, the only ones restore has to check.
 	removed map[workloadKey]bool
 }
@@ -256,6 +258,7 @@ func (o *operator) reconcile(ctx context.Context) error {
 		return err
 	}
 	o.nsOptIn = map[string]map[string]string{}
+	o.podThreshold = map[workloadKey]string{}
 	now := time.Now()
 	seen := map[string]bool{}
 	for _, r := range o.fetchAll(ctx, agents.Items) {
@@ -269,6 +272,9 @@ func (o *operator) reconcile(ctx context.Context) error {
 			if err != nil {
 				slog.Warn("resolve workload", "pod", c.Namespace+"/"+c.Pod, "err", err)
 				continue
+			}
+			if c.Threshold != "" {
+				o.podThreshold[wk] = c.Threshold // ponytail: last pod wins while a rollout changes the value
 			}
 			if pc, ok := o.prev[key]; ok && c.Periods >= pc.Periods && c.Throttled >= pc.Throttled {
 				o.add(wk, c, delta{
@@ -303,7 +309,7 @@ func (o *operator) reconcile(ctx context.Context) error {
 			delete(o.throttled, wk)
 			continue
 		}
-		thr := o.threshold(ctx, wk.Namespace)
+		thr := o.threshold(ctx, wk)
 		st := o.summarize(wk, ctrs, thr)
 		var hurt []string
 		for _, c := range st.Containers {
@@ -575,19 +581,27 @@ func (o *operator) hurting(c v1.ContainerStatus, thr float64) bool {
 	return c.LimitCores > 0 && c.Periods >= o.cfg.MinPeriods && c.ThrottledRatio >= thr
 }
 
-// threshold is the throttled share a namespace's workloads are judged at: its ThresholdAnnotation when that
-// parses as a ratio in (0, 1], else --threshold.
-func (o *operator) threshold(ctx context.Context, ns string) float64 {
-	v, ok := o.namespaceOptIn(ctx, ns)[v1.ThresholdAnnotation]
-	if !ok {
-		return o.cfg.Threshold
+// threshold is the throttled share a workload is judged at: the ThresholdAnnotation on its pods (set through the
+// pod template), else on its Namespace, else --threshold. A value that is not a ratio in (0, 1] is skipped.
+func (o *operator) threshold(ctx context.Context, wk workloadKey) float64 {
+	if v := o.podThreshold[wk]; v != "" {
+		if t, ok := ratio(v); ok {
+			return t
+		}
+		slog.Warn("ignoring workload threshold, want a ratio in (0, 1]", "workload", wk, "value", v)
 	}
+	if v, ok := o.namespaceOptIn(ctx, wk.Namespace)[v1.ThresholdAnnotation]; ok {
+		if t, ok := ratio(v); ok {
+			return t
+		}
+		slog.Warn("ignoring namespace threshold, want a ratio in (0, 1]", "namespace", wk.Namespace, "value", v)
+	}
+	return o.cfg.Threshold
+}
+
+func ratio(v string) (float64, bool) {
 	t, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
-	if err != nil || t <= 0 || t > 1 {
-		slog.Warn("ignoring namespace threshold, want a ratio in (0, 1]", "namespace", ns, "value", v)
-		return o.cfg.Threshold
-	}
-	return t
+	return t, err == nil && t > 0 && t <= 1
 }
 
 func (o *operator) recommend(c v1.ContainerStatus, thr float64) string {
@@ -624,7 +638,7 @@ func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.Throttle
 	if _, ok := workloadGVR[wk.Kind]; !ok {
 		return "", "", nil
 	}
-	thr := o.threshold(ctx, wk.Namespace)
+	thr := o.threshold(ctx, wk)
 	var hurting []string
 	for _, c := range st.Containers {
 		if o.hurting(c, thr) {

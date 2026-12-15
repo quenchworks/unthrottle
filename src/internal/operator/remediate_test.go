@@ -291,25 +291,32 @@ func TestRaiseRunningPod(t *testing.T) {
 	}
 }
 
-// A Namespace's throttle-threshold replaces --threshold for its workloads; a value that is not a ratio in (0, 1]
-// is ignored.
-func TestNamespaceThreshold(t *testing.T) {
+// A workload's pod throttle-threshold beats its Namespace's, which beats --threshold; a value that is not a
+// ratio in (0, 1] is skipped for the next one down.
+func TestThreshold(t *testing.T) {
 	ns := func(name, v string) *unstructured.Unstructured {
 		return &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{
 			"name": name, "annotations": map[string]any{v1.ThresholdAnnotation: v}}}}
 	}
 	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), ns("batch", "0.5"), ns("bad", "2"), ns("pct", "10%"))
 	o := &operator{cfg: Config{Threshold: 0.05, MinPeriods: 100}, dyn: dyn}
+	wk := func(ns string) workloadKey { return workloadKey{ns, "Deployment", "web"} }
+	o.podThreshold = map[workloadKey]string{wk("batch"): "0.02", {"batch", "Deployment", "junk"}: "x"}
 	ctx := context.Background()
 	c := v1.ContainerStatus{LimitCores: 1, Periods: 500, ThrottledRatio: 0.3}
 	for _, tc := range []struct {
-		ns   string
+		wk   workloadKey
 		want float64
 		hurt bool
-	}{{"batch", 0.5, false}, {"bad", 0.05, true}, {"pct", 0.05, true}, {"none", 0.05, true}} {
-		thr := o.threshold(ctx, tc.ns)
+	}{
+		{wk("batch"), 0.02, true},
+		{workloadKey{"batch", "Deployment", "junk"}, 0.5, false},
+		{workloadKey{"batch", "Deployment", "other"}, 0.5, false},
+		{wk("bad"), 0.05, true}, {wk("pct"), 0.05, true}, {wk("none"), 0.05, true},
+	} {
+		thr := o.threshold(ctx, tc.wk)
 		if thr != tc.want || o.hurting(c, thr) != tc.hurt {
-			t.Errorf("%s: threshold %v hurting %v, want %v %v", tc.ns, thr, o.hurting(c, thr), tc.want, tc.hurt)
+			t.Errorf("%v: threshold %v hurting %v, want %v %v", tc.wk, thr, o.hurting(c, thr), tc.want, tc.hurt)
 		}
 	}
 }

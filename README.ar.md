@@ -72,7 +72,7 @@ kubectl annotate deploy/api unthrottle.quench-works.com/remove-cpu-limit=true
 
 ويضع `unthrottle.quench-works.com/max-cpu-limit` (كمية مثل `2` أو `1500m`، على الحمل أو على Namespace الخاص به) سقفًا للرفع: تتوقف الخطوة عنده، والحاوية التي بلغته تحتفظ بحدها وتبقى في التقرير. فالتقييد الذي لا يعالجه حد أكبر، مثل حلقة ساخنة في خيط واحد، يقف عند السقف الذي اخترته.
 
-ويضع `unthrottle.quench-works.com/throttle-threshold` على Namespace (نسبة ضمن (0, 1]، مثل `0.02` للخدمات الحساسة للتأخير أو `0.25` لمهام الدُفعات) عتبةً بدل `operator.threshold` لكل الأحمال فيه: التقارير وأحداث `CPUThrottled` وتنبيه `CPULimitThrottling` والمعالجة كلها تحكم بها. والقيمة خارج هذا المدى تُتجاهل مع تحذير.
+ويضع `unthrottle.quench-works.com/throttle-threshold` (نسبة ضمن (0, 1]، مثل `0.02` للخدمات الحساسة للتأخير أو `0.25` لمهام الدُفعات) عتبةً بدل `operator.threshold`. ضعه على قالب Pod الخاص بحمل ليُحكم على ذلك الحمل، أو على Namespace لكل الأحمال فيه التي لا تحدده؛ ووكيل العقدة يقرؤه من الـ Pods فلا يكلف أي استدعاء للـ API. وفي الحالتين يسري على التقارير وأحداث `CPUThrottled` وتنبيه `CPULimitThrottling` والمعالجة كلها تحكم بها. والقيمة خارج هذا المدى تُتجاهل مع تحذير.
 
 والحاويات المذكورة في `unthrottle.quench-works.com/exclude-containers` (مفصولة بفواصل، مثل `istio-proxy,linkerd-proxy`) تظهر في التقرير ولا تُغيَّر أبدًا، فيبقى للـ sidecar المحقون الحد الذي وضعته شبكته بينما تُصلَح حاوية التطبيق. وإذا وُضعت على Namespace شملت القائمة كل حمل فيه لا يضع قائمته الخاصة.
 

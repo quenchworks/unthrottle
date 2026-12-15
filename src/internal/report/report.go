@@ -20,6 +20,9 @@ type Container struct {
 	// OwnerKind and OwnerName are the pod's controller (ReplicaSet, StatefulSet, ...); empty for a bare pod.
 	OwnerKind string `json:"ownerKind,omitempty"`
 	OwnerName string `json:"ownerName,omitempty"`
+	// Threshold is the pod's throttle-threshold annotation as written, set through the workload's pod template;
+	// the operator validates it.
+	Threshold string `json:"threshold,omitempty"`
 	// From the pod spec, in cores; 0 when unset.
 	RequestCores float64 `json:"requestCores"`
 	LimitCores   float64 `json:"limitCores"`

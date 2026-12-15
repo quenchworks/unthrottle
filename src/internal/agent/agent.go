@@ -20,6 +20,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	corelisters "k8s.io/client-go/listers/core/v1"
 
+	v1 "github.com/quenchworks/unthrottle/src/api/v1alpha1"
 	"github.com/quenchworks/unthrottle/src/internal/cgroup"
 	"github.com/quenchworks/unthrottle/src/internal/report"
 	"github.com/quenchworks/unthrottle/src/internal/telemetry"
@@ -140,6 +141,7 @@ func (a *agent) sample(ctx context.Context) error {
 			LimitCores:   m.c.Resources.Limits.Cpu().AsApproximateFloat64(),
 			UsageUsec:    s.UsageUsec, Periods: s.Periods, Throttled: s.Throttled, ThrottledUsec: s.ThrottledUsec,
 			PressureSomeUsec: s.PressureSomeUsec, PressureFullUsec: s.PressureFullUsec,
+			Threshold: m.pod.Annotations[v1.ThresholdAnnotation],
 		}
 		if ref := metav1.GetControllerOf(m.pod); ref != nil {
 			c.OwnerKind, c.OwnerName = ref.Kind, ref.Name
