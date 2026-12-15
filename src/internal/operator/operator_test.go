@@ -42,9 +42,24 @@ func TestSummarize(t *testing.T) {
 		t.Fatalf("app stall per period: %+v", app)
 	}
 	// UsageCores is already a per-pod average; the gauge once divided it by the pod count a second time
-	for _, pt := range containerPoints(workloadKey{"ns", "Deployment", "web"}, app) {
-		if pt.Name == "unthrottle_workload_cpu_usage_cores" && pt.Value != 0.25 {
+	seen := map[string]bool{}
+	for _, pt := range containerPoints(workloadKey{"ns", "Deployment", "web"}, app, 0.3, o.hurting(app, 0.3)) {
+		seen[pt.Name] = true
+		switch {
+		case pt.Name == "unthrottle_workload_cpu_usage_cores" && pt.Value != 0.25:
 			t.Fatalf("per-pod usage gauge = %v, want 0.25", pt.Value)
+		// the alert rule reads these two: the threshold judged at and the verdict, 40% throttled against 30%
+		case pt.Name == "unthrottle_workload_threshold_ratio" && pt.Value != 0.3,
+			pt.Name == "unthrottle_workload_throttling" && pt.Value != 1:
+			t.Fatalf("%s = %v", pt.Name, pt.Value)
+		}
+	}
+	if !seen["unthrottle_workload_threshold_ratio"] || !seen["unthrottle_workload_throttling"] {
+		t.Fatalf("judgement gauges missing: %v", seen)
+	}
+	for _, pt := range containerPoints(workloadKey{"ns", "Deployment", "web"}, app, 0.5, o.hurting(app, 0.5)) {
+		if pt.Name == "unthrottle_workload_throttling" && pt.Value != 0 {
+			t.Fatalf("40%% throttled against a 50%% threshold judged as throttling")
 		}
 	}
 	// 12 s of some-pressure over 120 pod-seconds: a task waited for CPU 10% of the time

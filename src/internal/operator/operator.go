@@ -366,7 +366,7 @@ func (o *operator) reconcile(ctx context.Context) error {
 			slog.Warn("write report", "workload", wk, "err", err)
 		}
 		for _, c := range st.Containers {
-			pts = append(pts, containerPoints(wk, c)...)
+			pts = append(pts, containerPoints(wk, c, thr, o.hurting(c, thr))...)
 			if o.hurting(c, thr) {
 				alerts = append(alerts, telemetry.Alert{
 					Labels: map[string]string{"alertname": "CPULimitThrottling", "severity": "warning", "namespace": wk.Namespace,
@@ -566,9 +566,17 @@ func (o *operator) summarize(wk workloadKey, ctrs map[string]*series, thr float6
 	return st
 }
 
-func containerPoints(wk workloadKey, c v1.ContainerStatus) []telemetry.Point {
+// containerPoints are the operator's gauges for one container: the measurement, the threshold it was judged at,
+// and the judgement itself, so an alert rule on unthrottle_workload_throttling agrees with the operator.
+func containerPoints(wk workloadKey, c v1.ContainerStatus, thr float64, hurting bool) []telemetry.Point {
 	attrs := map[string]string{"namespace": wk.Namespace, "kind": wk.Kind, "name": wk.Name, "container": c.Name}
+	judged := 0.0
+	if hurting {
+		judged = 1
+	}
 	return []telemetry.Point{
+		{Name: "unthrottle_workload_threshold_ratio", Help: "Throttled share the container was judged at: its pods' or Namespace's throttle-threshold, else --threshold.", Value: thr, Attrs: attrs},
+		{Name: "unthrottle_workload_throttling", Help: "1 when the operator judges the container throttled: a CPU limit, enough periods and a throttled share at or over its threshold.", Value: judged, Attrs: attrs},
 		{Name: "unthrottle_workload_throttled_ratio", Help: "Share of runnable CFS periods throttled by the CPU limit over the window.", Value: c.ThrottledRatio, Attrs: attrs},
 		{Name: "unthrottle_workload_throttled_seconds", Help: "Seconds throttled by the CPU limit over the window, all pods.", Value: c.ThrottledSeconds, Attrs: attrs},
 		{Name: "unthrottle_workload_stall_per_throttled_period_seconds", Help: "Average time one throttled CFS period kept the container off the CPU over the window.", Value: c.StallPerThrottledPeriodMs / 1e3, Attrs: attrs},

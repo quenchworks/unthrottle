@@ -72,7 +72,7 @@ Un equipo que debe mantener un límite puede anotar `unthrottle.quench-works.com
 
 `unthrottle.quench-works.com/max-cpu-limit` (una cantidad como `2` o `1500m`, en la carga o en su Namespace) pone techo a las subidas: un paso se detiene en él, y un contenedor que ya lo alcanzó conserva su límite y sigue en el informe. Así una limitación que un límite mayor no cura, como un bucle caliente de un solo hilo, se queda en el techo que elegiste.
 
-`unthrottle.quench-works.com/throttle-threshold` (una proporción en (0, 1], como `0.02` para servicios sensibles a la latencia o `0.25` para trabajos por lotes) reemplaza `operator.threshold`. Ponlo en la plantilla de pods de una carga para juzgar esa carga, o en un Namespace para todas las cargas de ahí que no lo definan; el agente de nodo lo lee de los pods, así que no cuesta ninguna llamada a la API. En ambos casos rige para los informes, los eventos `CPUThrottled`, la alerta `CPULimitThrottling` y la corrección juzgan con él. Un valor fuera de ese rango se ignora con un aviso. `kubectl get throttlereports -o wide` muestra el umbral con que se juzgó cada informe y de dónde salió: `pod`, `namespace` o `flag`.
+`unthrottle.quench-works.com/throttle-threshold` (una proporción en (0, 1], como `0.02` para servicios sensibles a la latencia o `0.25` para trabajos por lotes) reemplaza `operator.threshold`. Ponlo en la plantilla de pods de una carga para juzgar esa carga, o en un Namespace para todas las cargas de ahí que no lo definan; el agente de nodo lo lee de los pods, así que no cuesta ninguna llamada a la API. En ambos casos los informes, los eventos `CPUThrottled`, la alerta `CPULimitThrottling` y la corrección juzgan con él. Un valor fuera de ese rango se ignora con un aviso. `kubectl get throttlereports -o wide` muestra el umbral con que se juzgó cada informe y de dónde salió: `pod`, `namespace` o `flag`.
 
 Los contenedores de `unthrottle.quench-works.com/exclude-containers` (separados por comas, por ejemplo `istio-proxy,linkerd-proxy`) aparecen en el informe pero nunca se cambian, así que un sidecar inyectado conserva el límite que le puso su malla mientras se corrige el contenedor de la aplicación. En un Namespace, la lista cubre todas las cargas que no tengan la suya.
 
@@ -94,7 +94,7 @@ Sin la anotación no se cambia nada, y el informe muestra el JSON patch exacto q
 |---|---|
 | Prometheus | Contadores `unthrottle_cpu_*` por contenedor desde cada agente, gauges `unthrottle_workload_*` desde el operator. `serviceMonitor.enabled=true` recoge ambos. |
 | Grafana | `grafanaDashboard.enabled=true` instala un ConfigMap de dashboard para el sidecar de Grafana: los contenedores más estrangulados, la pausa por periodo estrangulado, el uso frente al límite y PSI. |
-| PrometheusRule | `prometheusRule.enabled=true` añade `CPULimitThrottling` y `UnthrottleAgentMissing`. |
+| PrometheusRule | `prometheusRule.enabled=true` añade `CPULimitThrottling`, que salta con el propio juicio del operator (`unthrottle_workload_throttling`, junto a `unthrottle_workload_threshold_ratio`), y `UnthrottleAgentMissing`. |
 | Alertmanager | Con `operator.alertmanagerURL` el operator publica él mismo `CPULimitThrottling`, una alerta por contenedor estrangulado, resuelta cuando para. |
 | OpenTelemetry | `otlpEndpoint` envía las mismas métricas por OTLP/HTTP a un collector. |
 | Eventos de Kubernetes | `CPUThrottled` cuando una carga empieza a estar estrangulada, `CPULimitRemoved` o `CPULimitRaised` cuando el operator quita o sube un límite, `CPULimitRestored` cuando lo devuelve. |

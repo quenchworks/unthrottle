@@ -94,7 +94,7 @@ Without the annotation nothing is changed, and the report shows the exact JSON p
 |---|---|
 | Prometheus | `unthrottle_cpu_*` counters per container from each agent, `unthrottle_workload_*` gauges from the operator. `serviceMonitor.enabled=true` scrapes both. |
 | Grafana | `grafanaDashboard.enabled=true` ships a dashboard ConfigMap for the Grafana sidecar: the most throttled containers, stall per throttled period, usage against the limit and PSI. |
-| PrometheusRule | `prometheusRule.enabled=true` adds `CPULimitThrottling` and `UnthrottleAgentMissing`. |
+| PrometheusRule | `prometheusRule.enabled=true` adds `CPULimitThrottling`, which fires on the operator's own judgement (`unthrottle_workload_throttling`, next to `unthrottle_workload_threshold_ratio`), and `UnthrottleAgentMissing`. |
 | Alertmanager | `operator.alertmanagerURL` makes the operator post `CPULimitThrottling` itself, one alert per throttled container, resolved when it stops. |
 | OpenTelemetry | `otlpEndpoint` pushes the same metrics over OTLP/HTTP to a collector. |
 | Kubernetes Events | `CPUThrottled` when a workload starts being throttled, `CPULimitRemoved` or `CPULimitRaised` when the operator lifts or raises a limit, `CPULimitRestored` when it puts one back. |

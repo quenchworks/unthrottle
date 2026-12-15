@@ -2,6 +2,14 @@
 
 Shipped first, then what comes next in rough order. Each line is one change someone can pick up.
 
+## 1.7 (unreleased)
+
+- **Alert at the workload's threshold.** The operator exports `unthrottle_workload_threshold_ratio` and
+  `unthrottle_workload_throttling` (its verdict, 0 or 1), and the chart's `CPULimitThrottling` rule fires on the
+  verdict. Before, the rule divided the agent counters against `prometheusRule.threshold`, so a workload with its
+  own threshold alerted at the wrong level. Alerts are per workload container now; `prometheusRule.threshold` is
+  ignored (#25).
+
 ## 1.6 (unreleased)
 
 - **Namespace threshold.** `throttle-threshold` on a Namespace, a ratio in (0, 1], replaces `--threshold` for its

@@ -90,7 +90,6 @@ grafanaDashboard:
 prometheusRule:
   enabled: false
   labels: {}
-  # Same judgement the operator makes, from the agent counters.
-  threshold: 0.05
+  # Fires on the operator's judgement (unthrottle_workload_throttling), at each workload's own threshold.
   for: 15m
   severity: warning

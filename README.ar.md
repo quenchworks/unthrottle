@@ -94,7 +94,7 @@ kubectl -n shop set resources deploy/api --limits=cpu=200m
 |---|---|
 | Prometheus | عدادات `unthrottle_cpu_*` لكل حاوية من كل agent، ومقاييس `unthrottle_workload_*` من الـ operator. `serviceMonitor.enabled=true` يجمع الاثنين. |
 | Grafana | القيمة `grafanaDashboard.enabled=true` تضيف ConfigMap للوحة يلتقطها sidecar الخاص بـ Grafana: أكثر الحاويات اختناقًا، ومدة التوقف لكل فترة مخنوقة، والاستهلاك مقابل الحد، وPSI. |
-| PrometheusRule | `prometheusRule.enabled=true` يضيف `CPULimitThrottling` و`UnthrottleAgentMissing`. |
+| PrometheusRule | `prometheusRule.enabled=true` يضيف `CPULimitThrottling`، الذي يُطلق بحكم الـ operator نفسه (`unthrottle_workload_throttling`، بجانب `unthrottle_workload_threshold_ratio`)، و`UnthrottleAgentMissing`. |
 | Alertmanager | مع `operator.alertmanagerURL` يرسل الـ operator تنبيه `CPULimitThrottling` بنفسه، تنبيه لكل حاوية مخنوقة، ويُغلق عندما يتوقف الخنق. |
 | OpenTelemetry | `otlpEndpoint` يدفع المقاييس نفسها عبر OTLP/HTTP إلى collector. |
 | أحداث Kubernetes | `CPUThrottled` عندما يبدأ خنق حمل عمل، و`CPULimitRemoved` أو `CPULimitRaised` عندما يزيل الـ operator حدًا أو يرفعه، و`CPULimitRestored` عندما يعيده. |
