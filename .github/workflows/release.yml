@@ -80,7 +80,14 @@ jobs:
         run: |
           git tag "v${V}"
           git push origin "v${V}"
+          # what changed: this minor's ROADMAP section (commits land on main without PRs, so generated notes are empty)
+          changes="$(awk -v h="## ${V%.*} " 'index($0, h) == 1 {f = 1; next} f && /^## / {exit} f' ROADMAP.md | sed '/./,$!d')"
+          [ -n "$changes" ] || { echo "ROADMAP.md has no '## ${V%.*} ' section"; exit 1; }
           cat > notes.md <<NOTES
+          ## Changes
+
+          ${changes}
+
           ## Install
 
           \`\`\`bash
