@@ -9,6 +9,9 @@ Shipped first, then what comes next in rough order. Each line is one change some
   verdict. Before, the rule divided the agent counters against `prometheusRule.threshold`, so a workload with its
   own threshold alerted at the wrong level. Alerts are per workload container now; `prometheusRule.threshold` is
   ignored (#25).
+- **Package page shows the release.** Image signatures go to `ghcr.io/quenchworks/unthrottle-signatures`, so a
+  signature can no longer become the newest version of the image package and take over its pull command. Verify
+  with `COSIGN_REPOSITORY=ghcr.io/quenchworks/unthrottle-signatures cosign verify ...`, as the release notes show (#26).
 
 ## 1.6 (shipped 2026-12-15)
 

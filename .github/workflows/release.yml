@@ -64,8 +64,12 @@ jobs:
       - name: Sign image and checksums
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
+          # GHCR has no referrers API, so a signature becomes a sha256-<digest> tag. Kept in its own package,
+          # it cannot become the newest version of the image package, whose page shows the newest pull command.
+          COSIGN_REPOSITORY: ghcr.io/quenchworks/unthrottle-signatures
         run: |
           cosign sign --yes "ghcr.io/quenchworks/unthrottle@${DIGEST}"
+          cosign verify "ghcr.io/quenchworks/unthrottle@${DIGEST}" --certificate-identity-regexp '^https://github.com/quenchworks/unthrottle/' --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null
           cosign sign-blob --yes --bundle dist/checksums.txt.sigstore.json dist/checksums.txt
 
       - name: Tag and release
@@ -88,7 +92,7 @@ jobs:
           ## Verify
 
           \`\`\`bash
-          cosign verify ghcr.io/quenchworks/unthrottle@${DIGEST} --certificate-identity-regexp '^https://github.com/quenchworks/unthrottle/' --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          COSIGN_REPOSITORY=ghcr.io/quenchworks/unthrottle-signatures cosign verify ghcr.io/quenchworks/unthrottle@${DIGEST} --certificate-identity-regexp '^https://github.com/quenchworks/unthrottle/' --certificate-oidc-issuer https://token.actions.githubusercontent.com
           cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json --certificate-identity-regexp '^https://github.com/quenchworks/unthrottle/' --certificate-oidc-issuer https://token.actions.githubusercontent.com
           sha256sum -c checksums.txt --ignore-missing
           \`\`\`
