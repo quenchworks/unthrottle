@@ -10,6 +10,9 @@ Shipped first, then what comes next in rough order. Each line is one change some
   "up, nothing to report" from "down" on a cluster with no limited workloads (#30).
 - **`UnthrottleOperatorDown`.** The PrometheusRule fires when `unthrottle_build_info{component="operator"}` is
   absent for 15m, next to the existing `UnthrottleAgentMissing` (#30).
+- **`UnthrottleAgentMissing` counts scheduled agents.** It compared against every node, so a DaemonSet kept off
+  tainted or unselected nodes alerted forever, and with no agent up `count()` was empty and never fired. It now
+  compares against `kube_daemonset_status_desired_number_scheduled` and treats no agents as zero (#30).
 
 ## 1.8 (shipped 2026-12-15)
 
@@ -117,8 +120,5 @@ Shipped first, then what comes next in rough order. Each line is one change some
 
 ## Next
 
-- **`UnthrottleAgentMissing` counts scheduled agents, not nodes.** It compares against `count(kube_node_info)`,
-  so a DaemonSet kept off tainted or unselected nodes alerts forever. Compare against the DaemonSet's
-  `kube_daemonset_status_desired_number_scheduled` instead.
 - **Burst-aware judgement.** Read `nr_bursts` and `burst_usec`. Kubernetes has no field for `cpu.max.burst` yet,
   so this waits for a KEP that lets a pod ask for burst; until then the counters would always read zero.
