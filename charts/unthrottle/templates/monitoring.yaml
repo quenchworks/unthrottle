@@ -42,4 +42,12 @@ spec:
             severity: {{ .severity }}
           annotations:
             summary: unthrottle agent is not up on every node
+        - alert: UnthrottleOperatorDown
+          # build_info is exported even with nothing to report, so its absence means the operator is not being scraped
+          expr: absent(unthrottle_build_info{component="operator"})
+          for: 15m
+          labels:
+            severity: {{ .severity }}
+          annotations:
+            summary: unthrottle operator is not reporting, so no ThrottleReports, alerts or remediation
 {{- end }}{{ end }}
