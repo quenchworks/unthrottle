@@ -3,7 +3,9 @@
 What changed in each release, newest first. Versions are MAJOR.MINOR.YYYYMMDDNN; a minor can ship more
 than once in a day, and each line names the issue that tracked it. What comes next is in [ROADMAP.md](ROADMAP.md).
 
-## 1.9 (unreleased)
+## 1.9 (2026-12-15)
+
+Released as [v1.9.2026121501](https://github.com/quenchworks/unthrottle/releases/tag/v1.9.2026121501).
 
 - **Dashboard as a release asset.** Each release carries `unthrottle-dashboard_<version>.json`, in the signed
   checksums, so Grafana without the dashboard sidecar can import it by URL; the notes give the link (#29).
