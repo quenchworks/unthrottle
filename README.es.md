@@ -70,6 +70,8 @@ Las mismas anotaciones en un Namespace incluyen a todas sus cargas que no las fi
 
 Un equipo que debe mantener un límite puede anotar `unthrottle.quench-works.com/raise-cpu-limit=true` en su lugar: cada evaluación que aún encuentra un contenedor estrangulado multiplica su límite por `operator.raiseFactor` (1.5, así 500m pasa a 750m y luego a 1130m) y reinicia la ventana de esa carga, de modo que el siguiente paso solo ve pods con el límite nuevo. El primer límite queda en `removed-cpu-limits`, y `restore=true` lo devuelve. Si están las dos anotaciones, gana la eliminación. Un Pod suelto o un Job no admite cambios en su plantilla, así que `raise-cpu-limit` en uno de ellos redimensiona sus pods en ejecución mediante el subrecurso `resize` (Kubernetes 1.35+, solo pods Burstable, porque un resize nunca cambia la clase QoS); la eliminación no tiene camino en caliente y queda como informe.
 
+Los contenedores de `unthrottle.quench-works.com/exclude-containers` (separados por comas, por ejemplo `istio-proxy,linkerd-proxy`) aparecen en el informe pero nunca se cambian, así que un sidecar inyectado conserva el límite que le puso su malla mientras se corrige el contenedor de la aplicación. En un Namespace, la lista cubre todas las cargas que no tengan la suya.
+
 Para que un límite eliminado no vuelva con el siguiente despliegue, `unthrottle policy` imprime una ValidatingAdmissionPolicy y su binding para los contenedores corregidos (Kubernetes 1.30+, sin instalar nada más). `--action` es `Warn` por defecto, o `Deny` o `Audit`:
 
 ```bash

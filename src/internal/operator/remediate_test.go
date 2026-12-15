@@ -56,6 +56,39 @@ func TestRemediate(t *testing.T) {
 	}
 }
 
+// An excluded container keeps its limit, from the workload's own annotation or its namespace's, while the
+// other hurting container loses it.
+func TestRemediateExcludesContainers(t *testing.T) {
+	wk := workloadKey{Namespace: "ns", Kind: "Deployment", Name: "web"}
+	st := v1.ThrottleReportStatus{Containers: []v1.ContainerStatus{
+		{Name: "app", LimitCores: 0.5, Periods: 1000, ThrottledRatio: 0.5},
+		{Name: "istio-proxy", LimitCores: 0.5, Periods: 1000, ThrottledRatio: 0.5},
+	}}
+	for _, onNamespace := range []bool{false, true} {
+		d := deployment(true)
+		ctrs, _, _ := unstructured.NestedSlice(d.Object, "spec", "template", "spec", "containers")
+		ctrs = append(ctrs, map[string]any{"name": "istio-proxy", "resources": map[string]any{"limits": map[string]any{"cpu": "500m"}}})
+		_ = unstructured.SetNestedSlice(d.Object, ctrs, "spec", "template", "spec", "containers")
+		ns := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": "ns"}}}
+		if onNamespace {
+			ns.SetAnnotations(map[string]string{v1.ExcludeContainersAnnotation: "linkerd-proxy, istio-proxy"})
+		} else {
+			d.SetAnnotations(map[string]string{v1.RemoveCPULimitAnnotation: "true", v1.ExcludeContainersAnnotation: "istio-proxy"})
+		}
+		dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), d, ns)
+		o := &operator{cfg: Config{Threshold: 0.05, MinPeriods: 100}, dyn: dyn, removed: map[workloadKey]bool{}}
+		msg, _, err := o.remediate(context.Background(), wk, st)
+		if err != nil || msg != "removed limits.cpu from app (limit 500m)" {
+			t.Fatalf("namespace=%v: msg=%q err=%v", onNamespace, msg, err)
+		}
+		got, _ := dyn.Resource(workloadGVR["Deployment"]).Namespace("ns").Get(context.Background(), "web", metav1.GetOptions{})
+		ctrs, _, _ = unstructured.NestedSlice(got.Object, "spec", "template", "spec", "containers")
+		if lim, _, _ := unstructured.NestedString(ctrs[1].(map[string]any), "resources", "limits", "cpu"); lim != "500m" {
+			t.Fatalf("namespace=%v: istio-proxy lost its limit: %q", onNamespace, lim)
+		}
+	}
+}
+
 // Remediation records the removed limit; restore=true puts it back and drops the opt-in, so the next
 // throttled interval does not take it away again.
 func TestRestore(t *testing.T) {

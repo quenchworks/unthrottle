@@ -70,6 +70,8 @@ The same annotations on a Namespace opt in every workload in it that does not se
 
 A team that must keep a limit can annotate `unthrottle.quench-works.com/raise-cpu-limit=true` instead: each judgement that still finds a container throttled multiplies its limit by `operator.raiseFactor` (1.5, so 500m becomes 750m, then 1130m) and starts that workload's window over, so the next step only sees pods at the new limit. The first limit stays in `removed-cpu-limits`, and `restore=true` puts it back. When both annotations are set, removal wins. A bare Pod or a Job cannot take a template change, so `raise-cpu-limit` on one resizes its running pods in place through the `resize` subresource (Kubernetes 1.35+, Burstable pods only, since a resize never changes the QoS class); removal has no in-place path and stays a report.
 
+Containers listed in `unthrottle.quench-works.com/exclude-containers` (comma separated, for example `istio-proxy,linkerd-proxy`) are reported but never changed, so an injected sidecar keeps the limit its mesh set while the app container is fixed. Set on a Namespace, the list covers every workload there that does not set its own.
+
 To keep a removed limit from coming back with the next deploy, `unthrottle policy` prints a ValidatingAdmissionPolicy and binding for the containers it fixed (Kubernetes 1.30+, nothing else to install). `--action` is `Warn` by default, or `Deny` or `Audit`:
 
 ```bash

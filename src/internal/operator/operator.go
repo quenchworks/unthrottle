@@ -636,6 +636,7 @@ func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.Throttle
 	}
 	ann := o.optIn(ctx, wk.Namespace, obj.GetAnnotations())
 	raise := ann[v1.RemoveCPULimitAnnotation] != "true" && ann[v1.RaiseCPULimitAnnotation] == "true"
+	excluded := excludedContainers(ann)
 	var ops []op
 	var done []string
 	kept := map[string]any{}
@@ -643,7 +644,7 @@ func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.Throttle
 	for i, raw := range ctrs {
 		c, _ := raw.(map[string]any)
 		name, _ := c["name"].(string)
-		if !contains(hurting, name) {
+		if !contains(hurting, name) || contains(excluded, name) {
 			continue
 		}
 		limit, ok, _ := unstructured.NestedFieldNoCopy(c, "resources", "limits", "cpu")
@@ -799,8 +800,9 @@ func (o *operator) raiseRunning(ctx context.Context, wk workloadKey, hurting []s
 	}
 	kept := map[string]any{}
 	_ = json.Unmarshal([]byte(ann[v1.RemovedCPULimitsAnnotation]), &kept)
+	excluded := excludedContainers(ann)
 	done, err := o.resizeRunning(ctx, wk, func(name string, limit any) string {
-		if !contains(hurting, name) {
+		if !contains(hurting, name) || contains(excluded, name) {
 			return ""
 		}
 		next, err := raised(fmt.Sprint(limit), o.cfg.RaiseFactor)
@@ -885,8 +887,8 @@ func (o *operator) resizeRunning(ctx context.Context, wk workloadKey, to func(st
 	return done, nil
 }
 
-// optIn returns the workload's annotations with its namespace's remove-cpu-limit and raise-cpu-limit filled in
-// where the workload sets neither value itself, so "false" on a workload opts it out of a namespace opt-in.
+// optIn returns the workload's annotations with its namespace's remove-cpu-limit, raise-cpu-limit and
+// exclude-containers filled in where the workload does not set that key itself, so "false" on a workload opts it out of a namespace opt-in.
 func (o *operator) optIn(ctx context.Context, ns string, ann map[string]string) map[string]string {
 	out := map[string]string{}
 	for k, v := range ann {
@@ -906,7 +908,7 @@ func (o *operator) namespaceOptIn(ctx context.Context, ns string) map[string]str
 	}
 	m := map[string]string{}
 	if obj, err := o.dyn.Resource(namespaceGVR).Get(ctx, ns, metav1.GetOptions{}); err == nil {
-		for _, k := range []string{v1.RemoveCPULimitAnnotation, v1.RaiseCPULimitAnnotation} {
+		for _, k := range []string{v1.RemoveCPULimitAnnotation, v1.RaiseCPULimitAnnotation, v1.ExcludeContainersAnnotation} {
 			if v, ok := obj.GetAnnotations()[k]; ok {
 				m[k] = v
 			}
@@ -919,6 +921,10 @@ func (o *operator) namespaceOptIn(ctx context.Context, ns string) map[string]str
 	}
 	o.nsOptIn[ns] = m
 	return m
+}
+
+func excludedContainers(ann map[string]string) []string {
+	return strings.FieldsFunc(ann[v1.ExcludeContainersAnnotation], func(r rune) bool { return r == ',' || r == ' ' })
 }
 
 // pinnable reports whether the static CPU Manager can give these pods exclusive CPUs: Guaranteed QoS (every

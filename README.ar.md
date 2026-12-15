@@ -70,6 +70,8 @@ kubectl annotate deploy/api unthrottle.quench-works.com/remove-cpu-limit=true
 
 والفريق الذي يجب أن يبقي حدًّا يمكنه وضع `unthrottle.quench-works.com/raise-cpu-limit=true` بدلًا من ذلك: كل حكم يجد الحاوية لا تزال مخنوقة يضرب حدها في `operator.raiseFactor` (القيمة 1.5، فيصبح 500m هو 750m ثم 1130m) ويبدأ نافذة ذلك الحمل من جديد، فلا ترى الخطوة التالية إلا الـ pods بالحد الجديد. يبقى الحد الأول في `removed-cpu-limits`، ويعيده `restore=true`. وإذا وُضعت الـ annotation الاثنتان فالإزالة هي التي تُطبَّق. ولا يقبل الـ Pod المنفرد أو الـ Job تغيير قالبه، لذا فإن `raise-cpu-limit` عليه يغيّر حجم الـ pods العاملة في مكانها عبر المورد الفرعي `resize` (Kubernetes 1.35 أو أحدث، وللـ pods من فئة Burstable فقط، لأن تغيير الحجم لا يغيّر فئة QoS أبدًا)؛ أما الإزالة فلا طريق لها في مكانها وتبقى تقريرًا.
 
+والحاويات المذكورة في `unthrottle.quench-works.com/exclude-containers` (مفصولة بفواصل، مثل `istio-proxy,linkerd-proxy`) تظهر في التقرير ولا تُغيَّر أبدًا، فيبقى للـ sidecar المحقون الحد الذي وضعته شبكته بينما تُصلَح حاوية التطبيق. وإذا وُضعت على Namespace شملت القائمة كل حمل فيه لا يضع قائمته الخاصة.
+
 لمنع عودة الحد المحذوف مع النشر التالي، يطبع `unthrottle policy` سياسة ValidatingAdmissionPolicy مع ربطها للحاويات التي أصلحها (Kubernetes 1.30 أو أحدث، دون تثبيت أي شيء آخر). قيمة `--action` الافتراضية `Warn`، أو `Deny` أو `Audit`:
 
 ```bash

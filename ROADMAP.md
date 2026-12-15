@@ -7,6 +7,8 @@ Shipped first, then what comes next in rough order. Each line is one change some
 - **Raise on running pods.** `raise-cpu-limit` on a bare Pod or a Job resizes its running pods in place through
   the `resize` subresource, and restore puts the first limit back the same way. Removal stays a report: a resize
   never drops a limit or changes the QoS class (#19).
+- **Excluded containers.** `exclude-containers` on a workload or its Namespace names containers that are reported
+  but never changed, such as a mesh sidecar whose limit the mesh owns (#20).
 
 ## 1.4 (shipped 2026-12-14)
 

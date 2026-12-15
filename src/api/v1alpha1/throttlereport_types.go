@@ -26,6 +26,10 @@ const RestoreAnnotation = Group + "/restore"
 // step per judgement, while a container stays throttled. remove-cpu-limit wins when both are set.
 const RaiseCPULimitAnnotation = Group + "/raise-cpu-limit"
 
+// ExcludeContainersAnnotation lists, comma separated, containers the operator reports on but never changes, such
+// as an injected service-mesh sidecar. Set on a Namespace it covers every workload there that does not set it.
+const ExcludeContainersAnnotation = Group + "/exclude-containers"
+
 // KindLabel on a ThrottleReport names the kind of workload it covers.
 const KindLabel = Group + "/kind"
 
