@@ -9,6 +9,8 @@ Shipped first, then what comes next in rough order. Each line is one change some
   never drops a limit or changes the QoS class (#19).
 - **Excluded containers.** `exclude-containers` on a workload or its Namespace names containers that are reported
   but never changed, such as a mesh sidecar whose limit the mesh owns (#20).
+- **Raise ceiling.** `max-cpu-limit` on a workload or its Namespace caps `raise-cpu-limit`: a step stops at it and
+  a container already there is left alone, for template raises and in-place resizes alike (#21).
 
 ## 1.4 (shipped 2026-12-14)
 

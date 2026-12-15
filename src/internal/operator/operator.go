@@ -651,6 +651,17 @@ func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.Throttle
 		if !ok {
 			continue // already gone; old pods are still rolling out
 		}
+		var next string
+		if raise {
+			n, err := raised(fmt.Sprint(limit), o.cfg.RaiseFactor, ann[v1.MaxCPULimitAnnotation])
+			if err != nil {
+				return "", "", fmt.Errorf("%s: %w", name, err)
+			}
+			if n == "" {
+				continue
+			}
+			next = n
+		}
 		base := fmt.Sprintf("/spec/template/spec/containers/%d/resources", i)
 		ops = append(ops, op{Op: "test", Path: base + "/limits/cpu", Value: limit})
 		if _, has, _ := unstructured.NestedFieldNoCopy(c, "resources", "requests", "cpu"); !has {
@@ -666,10 +677,6 @@ func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.Throttle
 			ops = append(ops, op{Op: "remove", Path: base + "/limits/cpu"})
 			done = append(done, fmt.Sprintf("%s (limit %v)", name, limit))
 			continue
-		}
-		next, err := raised(fmt.Sprint(limit), o.cfg.RaiseFactor)
-		if err != nil {
-			return "", "", fmt.Errorf("%s: %w", name, err)
 		}
 		ops = append(ops, op{Op: "replace", Path: base + "/limits/cpu", Value: next})
 		done = append(done, fmt.Sprintf("%s (%v to %s)", name, limit, next))
@@ -700,13 +707,24 @@ func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.Throttle
 	return "removed limits.cpu from " + strings.Join(done, ", "), "", nil
 }
 
-// raised returns limit times factor in millicores, rounded up to 10m.
-func raised(limit string, factor float64) (string, error) {
+// raised returns limit times factor in millicores, rounded up to 10m and capped at max when max is set. It returns
+// "" when the limit is already at the cap.
+func raised(limit string, factor float64, max string) (string, error) {
 	q, err := resource.ParseQuantity(limit)
 	if err != nil {
 		return "", err
 	}
 	m := int64(math.Ceil(float64(q.MilliValue())*factor/10)) * 10
+	if max != "" {
+		c, err := resource.ParseQuantity(max)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", v1.MaxCPULimitAnnotation, err)
+		}
+		m = min(m, c.MilliValue())
+	}
+	if m <= q.MilliValue() {
+		return "", nil
+	}
 	return fmt.Sprintf("%dm", m), nil
 }
 
@@ -805,8 +823,8 @@ func (o *operator) raiseRunning(ctx context.Context, wk workloadKey, hurting []s
 		if !contains(hurting, name) || contains(excluded, name) {
 			return ""
 		}
-		next, err := raised(fmt.Sprint(limit), o.cfg.RaiseFactor)
-		if err != nil {
+		next, err := raised(fmt.Sprint(limit), o.cfg.RaiseFactor, ann[v1.MaxCPULimitAnnotation])
+		if err != nil || next == "" {
 			return ""
 		}
 		if _, seen := kept[name]; !seen {
@@ -887,8 +905,8 @@ func (o *operator) resizeRunning(ctx context.Context, wk workloadKey, to func(st
 	return done, nil
 }
 
-// optIn returns the workload's annotations with its namespace's remove-cpu-limit, raise-cpu-limit and
-// exclude-containers filled in where the workload does not set that key itself, so "false" on a workload opts it out of a namespace opt-in.
+// optIn returns the workload's annotations with its namespace's remove-cpu-limit, raise-cpu-limit,
+// exclude-containers and max-cpu-limit filled in where the workload does not set that key itself, so "false" on a workload opts it out of a namespace opt-in.
 func (o *operator) optIn(ctx context.Context, ns string, ann map[string]string) map[string]string {
 	out := map[string]string{}
 	for k, v := range ann {
@@ -908,7 +926,7 @@ func (o *operator) namespaceOptIn(ctx context.Context, ns string) map[string]str
 	}
 	m := map[string]string{}
 	if obj, err := o.dyn.Resource(namespaceGVR).Get(ctx, ns, metav1.GetOptions{}); err == nil {
-		for _, k := range []string{v1.RemoveCPULimitAnnotation, v1.RaiseCPULimitAnnotation, v1.ExcludeContainersAnnotation} {
+		for _, k := range []string{v1.RemoveCPULimitAnnotation, v1.RaiseCPULimitAnnotation, v1.ExcludeContainersAnnotation, v1.MaxCPULimitAnnotation} {
 			if v, ok := obj.GetAnnotations()[k]; ok {
 				m[k] = v
 			}

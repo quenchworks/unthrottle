@@ -30,6 +30,10 @@ const RaiseCPULimitAnnotation = Group + "/raise-cpu-limit"
 // as an injected service-mesh sidecar. Set on a Namespace it covers every workload there that does not set it.
 const ExcludeContainersAnnotation = Group + "/exclude-containers"
 
+// MaxCPULimitAnnotation on a workload or its Namespace is the most limits.cpu a raise goes to, as a quantity
+// ("2" or "1500m"). A container already at it is left alone and keeps being reported.
+const MaxCPULimitAnnotation = Group + "/max-cpu-limit"
+
 // KindLabel on a ThrottleReport names the kind of workload it covers.
 const KindLabel = Group + "/kind"
 

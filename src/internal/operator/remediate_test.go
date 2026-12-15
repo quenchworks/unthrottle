@@ -175,6 +175,33 @@ func TestRemediateRaise(t *testing.T) {
 	}
 }
 
+// max-cpu-limit stops the steps at the cap: 500m to 750m, then 1000m instead of 1130m, then nothing more while the
+// container stays throttled. A cap that does not parse is an error, never an unbounded raise.
+func TestRemediateRaiseCapped(t *testing.T) {
+	wk := workloadKey{Namespace: "ns", Kind: "Deployment", Name: "web"}
+	st := v1.ThrottleReportStatus{Containers: []v1.ContainerStatus{{Name: "app", LimitCores: 0.5, Periods: 1000, ThrottledRatio: 0.5}}}
+	d := deployment(false)
+	d.SetAnnotations(map[string]string{v1.RaiseCPULimitAnnotation: "true", v1.MaxCPULimitAnnotation: "1"})
+	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), d)
+	o := &operator{cfg: Config{Threshold: 0.05, MinPeriods: 100, RaiseFactor: 1.5}, dyn: dyn, removed: map[workloadKey]bool{}, windows: map[workloadKey]map[string]*series{}}
+	for _, step := range []struct{ limit, msg string }{
+		{"750m", "raised limits.cpu on app (500m to 750m)"},
+		{"1000m", "raised limits.cpu on app (750m to 1000m)"},
+		{"1000m", ""},
+	} {
+		msg, _, err := o.remediate(context.Background(), wk, st)
+		got, _ := dyn.Resource(workloadGVR["Deployment"]).Namespace("ns").Get(context.Background(), "web", metav1.GetOptions{})
+		ctrs, _, _ := unstructured.NestedSlice(got.Object, "spec", "template", "spec", "containers")
+		limit, _, _ := unstructured.NestedString(ctrs[0].(map[string]any), "resources", "limits", "cpu")
+		if err != nil || limit != step.limit || msg != step.msg {
+			t.Fatalf("want %s %q: limit=%q msg=%q err=%v", step.limit, step.msg, limit, msg, err)
+		}
+	}
+	if _, err := raised("500m", 1.5, "lots"); err == nil {
+		t.Fatal("an unparsable max-cpu-limit raised anyway")
+	}
+}
+
 // A namespace annotated remove-cpu-limit opts in its workloads; a workload's own "false" opts it out, and restore
 // writes that "false" so the namespace does not take the limit away again.
 func TestNamespaceOptIn(t *testing.T) {
