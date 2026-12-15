@@ -72,6 +72,8 @@ A team that must keep a limit can annotate `unthrottle.quench-works.com/raise-cp
 
 `unthrottle.quench-works.com/max-cpu-limit` (a quantity such as `2` or `1500m`, on the workload or its Namespace) caps the raises: a step stops at it, and a container already there keeps its limit and stays in the report. Throttling that a bigger limit does not cure, such as a single-threaded hot loop, then stops at a ceiling you chose.
 
+`unthrottle.quench-works.com/throttle-threshold` on a Namespace (a ratio in (0, 1], such as `0.02` for latency-sensitive services or `0.25` for batch jobs) replaces `operator.threshold` for every workload there: reports, `CPUThrottled` events, the `CPULimitThrottling` alert and remediation all judge against it. A value outside that range is ignored with a warning.
+
 Containers listed in `unthrottle.quench-works.com/exclude-containers` (comma separated, for example `istio-proxy,linkerd-proxy`) are reported but never changed, so an injected sidecar keeps the limit its mesh set while the app container is fixed. Set on a Namespace, the list covers every workload there that does not set its own.
 
 To keep a removed limit from coming back with the next deploy, `unthrottle policy` prints a ValidatingAdmissionPolicy and binding for the containers it fixed (Kubernetes 1.30+, nothing else to install). `--action` is `Warn` by default, or `Deny` or `Audit`:

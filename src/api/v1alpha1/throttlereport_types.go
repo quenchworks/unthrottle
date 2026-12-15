@@ -34,6 +34,11 @@ const ExcludeContainersAnnotation = Group + "/exclude-containers"
 // ("2" or "1500m"). A container already at it is left alone and keeps being reported.
 const MaxCPULimitAnnotation = Group + "/max-cpu-limit"
 
+// ThresholdAnnotation on a Namespace sets the throttled share of CFS periods, a ratio in (0, 1], at which its
+// workloads count as hurting, in place of --threshold: stricter for latency-sensitive namespaces, looser for
+// batch. It drives reports, events, alerts and remediation alike.
+const ThresholdAnnotation = Group + "/throttle-threshold"
+
 // KindLabel on a ThrottleReport names the kind of workload it covers.
 const KindLabel = Group + "/kind"
 

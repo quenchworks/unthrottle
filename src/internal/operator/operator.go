@@ -303,10 +303,11 @@ func (o *operator) reconcile(ctx context.Context) error {
 			delete(o.throttled, wk)
 			continue
 		}
-		st := o.summarize(wk, ctrs)
+		thr := o.threshold(ctx, wk.Namespace)
+		st := o.summarize(wk, ctrs, thr)
 		var hurt []string
 		for _, c := range st.Containers {
-			if o.hurting(c) {
+			if o.hurting(c, thr) {
 				hurt = append(hurt, c.Name)
 			}
 		}
@@ -359,7 +360,7 @@ func (o *operator) reconcile(ctx context.Context) error {
 		}
 		for _, c := range st.Containers {
 			pts = append(pts, containerPoints(wk, c)...)
-			if o.hurting(c) {
+			if o.hurting(c, thr) {
 				alerts = append(alerts, telemetry.Alert{
 					Labels: map[string]string{"alertname": "CPULimitThrottling", "severity": "warning", "namespace": wk.Namespace,
 						"workload_kind": wk.Kind, "workload": wk.Name, "container": c.Name},
@@ -504,7 +505,7 @@ func trim(ds []delta, cutoff time.Time) []delta {
 	return ds[i:]
 }
 
-func (o *operator) summarize(wk workloadKey, ctrs map[string]*series) v1.ThrottleReportStatus {
+func (o *operator) summarize(wk workloadKey, ctrs map[string]*series, thr float64) v1.ThrottleReportStatus {
 	st := v1.ThrottleReportStatus{Workload: v1.WorkloadRef{Kind: wk.Kind, Name: wk.Name}, Window: o.cfg.Window.String(), Updated: time.Now().UTC().Format(time.RFC3339)}
 	names := make([]string, 0, len(ctrs))
 	for n := range ctrs {
@@ -537,11 +538,11 @@ func (o *operator) summarize(wk workloadKey, ctrs map[string]*series) v1.Throttl
 			cs.CPUPressureSome = float64(some) / 1e6 / secs
 			cs.CPUPressureFull = float64(full) / 1e6 / secs
 		}
-		cs.Recommendation = o.recommend(cs)
+		cs.Recommendation = o.recommend(cs, thr)
 		if cs.ThrottledRatio > st.ThrottledRatio {
 			st.ThrottledRatio = cs.ThrottledRatio
 		}
-		if o.hurting(cs) {
+		if o.hurting(cs, thr) {
 			worst = append(worst, n)
 		}
 		st.Containers = append(st.Containers, cs)
@@ -570,17 +571,32 @@ func containerPoints(wk workloadKey, c v1.ContainerStatus) []telemetry.Point {
 	}
 }
 
-func (o *operator) hurting(c v1.ContainerStatus) bool {
-	return c.LimitCores > 0 && c.Periods >= o.cfg.MinPeriods && c.ThrottledRatio >= o.cfg.Threshold
+func (o *operator) hurting(c v1.ContainerStatus, thr float64) bool {
+	return c.LimitCores > 0 && c.Periods >= o.cfg.MinPeriods && c.ThrottledRatio >= thr
 }
 
-func (o *operator) recommend(c v1.ContainerStatus) string {
+// threshold is the throttled share a namespace's workloads are judged at: its ThresholdAnnotation when that
+// parses as a ratio in (0, 1], else --threshold.
+func (o *operator) threshold(ctx context.Context, ns string) float64 {
+	v, ok := o.namespaceOptIn(ctx, ns)[v1.ThresholdAnnotation]
+	if !ok {
+		return o.cfg.Threshold
+	}
+	t, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+	if err != nil || t <= 0 || t > 1 {
+		slog.Warn("ignoring namespace threshold, want a ratio in (0, 1]", "namespace", ns, "value", v)
+		return o.cfg.Threshold
+	}
+	return t
+}
+
+func (o *operator) recommend(c v1.ContainerStatus, thr float64) string {
 	switch {
 	case c.LimitCores == 0:
 		return "no CPU limit"
 	case c.Periods < o.cfg.MinPeriods:
 		return "collecting"
-	case c.ThrottledRatio >= o.cfg.Threshold:
+	case c.ThrottledRatio >= thr:
 		r := fmt.Sprintf("throttled in %.0f%% of CFS periods, %g ms stall per throttled period: remove limits.cpu", c.ThrottledRatio*100, c.StallPerThrottledPeriodMs)
 		if c.RequestCores == 0 {
 			r += " and set requests.cpu"
@@ -608,9 +624,10 @@ func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.Throttle
 	if _, ok := workloadGVR[wk.Kind]; !ok {
 		return "", "", nil
 	}
+	thr := o.threshold(ctx, wk.Namespace)
 	var hurting []string
 	for _, c := range st.Containers {
-		if o.hurting(c) {
+		if o.hurting(c, thr) {
 			hurting = append(hurting, c.Name)
 		}
 	}
@@ -926,7 +943,7 @@ func (o *operator) namespaceOptIn(ctx context.Context, ns string) map[string]str
 	}
 	m := map[string]string{}
 	if obj, err := o.dyn.Resource(namespaceGVR).Get(ctx, ns, metav1.GetOptions{}); err == nil {
-		for _, k := range []string{v1.RemoveCPULimitAnnotation, v1.RaiseCPULimitAnnotation, v1.ExcludeContainersAnnotation, v1.MaxCPULimitAnnotation} {
+		for _, k := range []string{v1.RemoveCPULimitAnnotation, v1.RaiseCPULimitAnnotation, v1.ExcludeContainersAnnotation, v1.MaxCPULimitAnnotation, v1.ThresholdAnnotation} {
 			if v, ok := obj.GetAnnotations()[k]; ok {
 				m[k] = v
 			}

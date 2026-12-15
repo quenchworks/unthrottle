@@ -72,6 +72,8 @@ Un equipo que debe mantener un límite puede anotar `unthrottle.quench-works.com
 
 `unthrottle.quench-works.com/max-cpu-limit` (una cantidad como `2` o `1500m`, en la carga o en su Namespace) pone techo a las subidas: un paso se detiene en él, y un contenedor que ya lo alcanzó conserva su límite y sigue en el informe. Así una limitación que un límite mayor no cura, como un bucle caliente de un solo hilo, se queda en el techo que elegiste.
 
+`unthrottle.quench-works.com/throttle-threshold` en un Namespace (una proporción en (0, 1], como `0.02` para servicios sensibles a la latencia o `0.25` para trabajos por lotes) reemplaza `operator.threshold` para todas las cargas de ese Namespace: los informes, los eventos `CPUThrottled`, la alerta `CPULimitThrottling` y la corrección juzgan con él. Un valor fuera de ese rango se ignora con un aviso.
+
 Los contenedores de `unthrottle.quench-works.com/exclude-containers` (separados por comas, por ejemplo `istio-proxy,linkerd-proxy`) aparecen en el informe pero nunca se cambian, así que un sidecar inyectado conserva el límite que le puso su malla mientras se corrige el contenedor de la aplicación. En un Namespace, la lista cubre todas las cargas que no tengan la suya.
 
 Para que un límite eliminado no vuelva con el siguiente despliegue, `unthrottle policy` imprime una ValidatingAdmissionPolicy y su binding para los contenedores corregidos (Kubernetes 1.30+, sin instalar nada más). `--action` es `Warn` por defecto, o `Deny` o `Audit`:

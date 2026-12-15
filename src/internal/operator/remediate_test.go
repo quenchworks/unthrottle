@@ -290,3 +290,26 @@ func TestRaiseRunningPod(t *testing.T) {
 		t.Fatalf("after restore: limit %s, annotations %v", limit(p), p.GetAnnotations())
 	}
 }
+
+// A Namespace's throttle-threshold replaces --threshold for its workloads; a value that is not a ratio in (0, 1]
+// is ignored.
+func TestNamespaceThreshold(t *testing.T) {
+	ns := func(name, v string) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{
+			"name": name, "annotations": map[string]any{v1.ThresholdAnnotation: v}}}}
+	}
+	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), ns("batch", "0.5"), ns("bad", "2"), ns("pct", "10%"))
+	o := &operator{cfg: Config{Threshold: 0.05, MinPeriods: 100}, dyn: dyn}
+	ctx := context.Background()
+	c := v1.ContainerStatus{LimitCores: 1, Periods: 500, ThrottledRatio: 0.3}
+	for _, tc := range []struct {
+		ns   string
+		want float64
+		hurt bool
+	}{{"batch", 0.5, false}, {"bad", 0.05, true}, {"pct", 0.05, true}, {"none", 0.05, true}} {
+		thr := o.threshold(ctx, tc.ns)
+		if thr != tc.want || o.hurting(c, thr) != tc.hurt {
+			t.Errorf("%s: threshold %v hurting %v, want %v %v", tc.ns, thr, o.hurting(c, thr), tc.want, tc.hurt)
+		}
+	}
+}

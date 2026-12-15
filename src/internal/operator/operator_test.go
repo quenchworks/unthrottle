@@ -25,7 +25,7 @@ func TestSummarize(t *testing.T) {
 		// no limit at all
 		"log": {request: 0.05, pods: map[string]bool{"a": true}, deltas: []delta{{at: now, periods: 2000}}},
 	}
-	st := o.summarize(workloadKey{"ns", "Deployment", "web"}, ctrs)
+	st := o.summarize(workloadKey{"ns", "Deployment", "web"}, ctrs, o.cfg.Threshold)
 	if st.Throttled != "90%" || st.Recommendation != "remove limits.cpu, keep requests.cpu: app" {
 		t.Fatalf("workload summary wrong: %+v", st)
 	}
@@ -54,13 +54,13 @@ func TestSummarize(t *testing.T) {
 	if got["log"].StallPerThrottledPeriodMs != 0 {
 		t.Fatalf("no throttled periods means no stall: %+v", got["log"])
 	}
-	if got["sidecar"].Recommendation != "collecting" || o.hurting(got["sidecar"]) {
+	if got["sidecar"].Recommendation != "collecting" || o.hurting(got["sidecar"], o.cfg.Threshold) {
 		t.Fatalf("sidecar should still be collecting: %+v", got["sidecar"])
 	}
 	if got["log"].Recommendation != "no CPU limit" {
 		t.Fatalf("log: %+v", got["log"])
 	}
-	if r := o.recommend(v1.ContainerStatus{LimitCores: 1, Periods: 500, ThrottledRatio: 0.5}); !strings.HasSuffix(r, "and set requests.cpu") {
+	if r := o.recommend(v1.ContainerStatus{LimitCores: 1, Periods: 500, ThrottledRatio: 0.5}, o.cfg.Threshold); !strings.HasSuffix(r, "and set requests.cpu") {
 		t.Fatalf("a limit without a request should say to set one: %q", r)
 	}
 }

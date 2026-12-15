@@ -48,14 +48,14 @@ func TestSeed(t *testing.T) {
 		t.Fatalf("seeded %d workloads, want 1: %v", len(o.windows), o.windows)
 	}
 	wk := workloadKey{"ns", "Deployment", "web"}
-	got := o.summarize(wk, o.windows[wk]).Containers[0]
+	got := o.summarize(wk, o.windows[wk], o.cfg.Threshold).Containers[0]
 	if got.Periods != 1000 || got.ThrottledPeriods != 400 || got.ThrottledRatio != 0.4 || got.ThrottledSeconds != 8 || got.LimitCores != 0.5 {
 		t.Fatalf("seeded %+v", got)
 	}
 	if d := got.UsageCores - 0.45; d > 1e-6 || d < -1e-6 {
 		t.Fatalf("usage %v, want 0.45", got.UsageCores)
 	}
-	if !o.hurting(got) {
+	if !o.hurting(got, o.cfg.Threshold) {
 		t.Fatal("a seeded window above threshold should be judged at once")
 	}
 }
