@@ -106,4 +106,4 @@ jobs:
           sha256sum -c checksums.txt --ignore-missing
           \`\`\`
           NOTES
-          gh release create "v${V}" dist/*.tar.gz dist/*.tgz dist/*.json dist/checksums.txt* --title "v${V}" --notes-file notes.md --generate-notes
+          gh release create "v${V}" dist/*.tar.gz dist/*.tgz dist/unthrottle-dashboard_*.json dist/checksums.txt* --title "v${V}" --notes-file notes.md --generate-notes
