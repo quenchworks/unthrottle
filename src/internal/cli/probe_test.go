@@ -22,7 +22,7 @@ func TestProbe(t *testing.T) {
 
 	for path, wantOK := range map[string]bool{"/metrics": true, "/empty": false, "/missing": false} {
 		cmd := probeCmd()
-		cmd.SetArgs([]string{srv.URL + path})
+		cmd.SetArgs([]string{"--wait=0", srv.URL + path})
 		cmd.SetOut(io.Discard)
 		if err := cmd.Execute(); (err == nil) != wantOK {
 			t.Errorf("%s: err = %v, want ok = %v", path, err, wantOK)

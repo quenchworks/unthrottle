@@ -12,7 +12,8 @@ import (
 
 // probeCmd backs the chart's helm test: the image has no shell or HTTP client, so the binary checks itself.
 func probeCmd() *cobra.Command {
-	return &cobra.Command{
+	var wait time.Duration
+	cmd := &cobra.Command{
 		Use:    "probe URL...",
 		Short:  "Check that each URL answers 200 with unthrottle metrics",
 		Hidden: true,
@@ -20,14 +21,29 @@ func probeCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, urls []string) error {
 			c := &http.Client{Timeout: 10 * time.Second}
 			for _, u := range urls {
-				if err := probe(cmd, c, u); err != nil {
-					return err
+				// a fresh install has no samples yet, so /metrics stays empty until the first interval
+				deadline := time.Now().Add(wait)
+				for {
+					err := probe(cmd, c, u)
+					if err == nil {
+						break
+					}
+					if _, usage := err.(usageError); usage || time.Now().After(deadline) {
+						return err
+					}
+					select {
+					case <-cmd.Context().Done():
+						return err
+					case <-time.After(2 * time.Second):
+					}
 				}
 				fmt.Fprintln(cmd.OutOrStdout(), "ok", u)
 			}
 			return nil
 		},
 	}
+	cmd.Flags().DurationVar(&wait, "wait", 90*time.Second, "keep retrying each URL this long")
+	return cmd
 }
 
 func probe(cmd *cobra.Command, c *http.Client, u string) error {

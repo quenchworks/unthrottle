@@ -70,7 +70,7 @@ deploy: chart-deps ## helm install the chart into the current kind context, usin
 .PHONY: e2e
 e2e: HELM_ARGS := -f $(CHART)/ci/e2e-values.yaml
 e2e: kind-up deploy ## kind end-to-end: throttle a pod, wait for its report and the limit removal
-	@helm test unthrottle -n $(NS) --timeout 2m
+	@helm test unthrottle -n $(NS) --timeout 3m --logs
 	@kubectl apply -f examples/throttled-deployment.yaml
 	@hack/e2e.sh
 
