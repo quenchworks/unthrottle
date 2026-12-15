@@ -2,7 +2,7 @@
 
 Shipped first, then what comes next in rough order. Each line is one change someone can pick up.
 
-## 1.5 (unreleased)
+## 1.5 (shipped 2026-12-15)
 
 - **Raise on running pods.** `raise-cpu-limit` on a bare Pod or a Job resizes its running pods in place through
   the `resize` subresource, and restore puts the first limit back the same way. Removal stays a report: a resize
@@ -77,5 +77,8 @@ Shipped first, then what comes next in rough order. Each line is one change some
 
 ## Next
 
+- **Per-workload threshold.** A `throttle-threshold` annotation on a workload or its Namespace in place of
+  `--threshold`, so a latency-critical service is judged stricter than a batch job. Judgement reads no workload
+  objects today, so this needs the annotations cached from the pod watch instead of a get per workload.
 - **Burst-aware judgement.** Read `nr_bursts` and `burst_usec`. Kubernetes has no field for `cpu.max.burst` yet,
   so this waits for a KEP that lets a pod ask for burst; until then the counters would always read zero.
