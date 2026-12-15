@@ -56,3 +56,11 @@ func TestPushes(t *testing.T) {
 		t.Fatalf("alert payload: %s", got["/api/v2/alerts"])
 	}
 }
+
+func TestBuildInfo(t *testing.T) {
+	var b strings.Builder
+	WriteProm(&b, []Point{BuildInfo("operator", "1.9.0")})
+	if want := `unthrottle_build_info{component="operator",version="1.9.0"} 1`; !strings.Contains(b.String(), want) {
+		t.Fatalf("missing %q in:\n%s", want, b.String())
+	}
+}

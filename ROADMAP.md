@@ -6,6 +6,8 @@ Shipped first, then what comes next in rough order. Each line is one change some
 
 - **Dashboard as a release asset.** Each release carries `unthrottle-dashboard_<version>.json`, in the signed
   checksums, so Grafana without the dashboard sidecar can import it by URL; the notes give the link.
+- **`unthrottle_build_info`.** Both servers export a constant 1 with component and version, so a scrape can tell
+  "up, nothing to report" from "down" on a cluster with no limited workloads (#30).
 
 ## 1.8 (shipped 2026-12-15)
 
@@ -113,7 +115,7 @@ Shipped first, then what comes next in rough order. Each line is one change some
 
 ## Next
 
-- **`unthrottle_build_info`.** The operator's /metrics is empty until a limited workload exists, so a scrape can't
-  tell "up, nothing to report" from "down". Export a constant gauge with the version on both servers.
+- **Alert when unthrottle itself is down.** With `unthrottle_build_info`, the PrometheusRule can fire when the
+  operator stops reporting, or when fewer agents report than the DaemonSet schedules, so blind spots are visible.
 - **Burst-aware judgement.** Read `nr_bursts` and `burst_usec`. Kubernetes has no field for `cpu.max.burst` yet,
   so this waits for a KEP that lets a pod ask for burst; until then the counters would always read zero.

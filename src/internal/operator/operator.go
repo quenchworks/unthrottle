@@ -1110,7 +1110,7 @@ func (o *operator) serveMetrics(w http.ResponseWriter, _ *http.Request) {
 	o.mu.RLock()
 	defer o.mu.RUnlock()
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-	telemetry.WriteProm(w, o.metrics)
+	telemetry.WriteProm(w, append(o.metrics[:len(o.metrics):len(o.metrics)], telemetry.BuildInfo("operator", o.cfg.Version)))
 }
 
 func (o *operator) watched(ns string) bool {

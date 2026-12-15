@@ -115,6 +115,12 @@ func post(ctx context.Context, url string, v any) error {
 }
 
 // WriteProm renders points in the Prometheus text format, one HELP/TYPE block per metric name.
+// BuildInfo is a constant 1 that tells a scrape the server is up even when it has nothing else to report.
+func BuildInfo(component, version string) Point {
+	return Point{Name: "unthrottle_build_info", Help: "Always 1; labels carry the component and version.", Value: 1,
+		Attrs: map[string]string{"component": component, "version": version}}
+}
+
 func WriteProm(w io.Writer, pts []Point) {
 	seen := map[string]bool{}
 	for i, p := range pts {

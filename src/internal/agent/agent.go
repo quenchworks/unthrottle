@@ -170,7 +170,7 @@ func (a *agent) serveMetrics(w http.ResponseWriter, _ *http.Request) {
 	pts := points(a.last)
 	a.mu.RUnlock()
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-	telemetry.WriteProm(w, pts)
+	telemetry.WriteProm(w, append(pts, telemetry.BuildInfo("agent", a.cfg.Version)))
 }
 
 // points is the one metric set behind /metrics and the OTLP push.

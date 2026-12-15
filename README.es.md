@@ -92,7 +92,7 @@ Sin la anotación no se cambia nada, y el informe muestra el JSON patch exacto q
 
 | Dónde | Qué |
 |---|---|
-| Prometheus | Contadores `unthrottle_cpu_*` por contenedor desde cada agente, gauges `unthrottle_workload_*` desde el operator. `serviceMonitor.enabled=true` recoge ambos. |
+| Prometheus | Contadores `unthrottle_cpu_*` por contenedor desde cada agente, gauges `unthrottle_workload_*` desde el operator, y `unthrottle_build_info` (1, con componente y versión) desde ambos, para que un scrape vea que el servidor está arriba antes de tener nada que contar. `serviceMonitor.enabled=true` recoge ambos. |
 | Grafana | `grafanaDashboard.enabled=true` instala un ConfigMap de dashboard para el sidecar de Grafana: los contenedores que el operator juzga estrangulados, cada uno junto a su umbral, los más estrangulados, la pausa por periodo estrangulado, el uso frente al límite y PSI. |
 | PrometheusRule | `prometheusRule.enabled=true` añade `CPULimitThrottling`, que salta con el propio juicio del operator (`unthrottle_workload_throttling`, junto a `unthrottle_workload_threshold_ratio`), y `UnthrottleAgentMissing`. |
 | Alertmanager | Con `operator.alertmanagerURL` el operator publica él mismo `CPULimitThrottling`, una alerta por contenedor estrangulado, resuelta cuando para. |
