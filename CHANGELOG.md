@@ -5,6 +5,8 @@ than once in a day, and each line names the issue that tracked it. What comes ne
 
 ## 1.10 (2026-12-15)
 
+Released as [v1.10.2026121500](https://github.com/quenchworks/unthrottle/releases/tag/v1.10.2026121500).
+
 - **Kyverno and Gatekeeper export.** `unthrottle policy --format kyverno` prints a `policies.kyverno.io/v1`
   ValidatingPolicy (Kyverno 1.20+); `--format gatekeeper` prints a ConstraintTemplate on the CEL engine and its
   Constraint (Gatekeeper 3.16+, `--action Audit` becomes `dryrun`). All three formats carry the same check;
