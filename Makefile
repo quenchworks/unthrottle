@@ -89,6 +89,7 @@ dist: chart-deps ## Release artifacts in dist/: a tarball per platform, the pack
 	  tar -czf dist/unthrottle_$(VERSION)_$${os}_$${arch}.tar.gz -C $$out unthrottle -C $(CURDIR) LICENSE README.md; \
 	done
 	@helm package $(CHART) --version $(VERSION) --app-version $(VERSION) -d dist >/dev/null
+	@cp $(CHART)/dashboards/unthrottle.json dist/unthrottle-dashboard_$(VERSION).json
 	@cd dist && sha256sum unthrottle*$(VERSION)* > checksums.txt
 	@cat dist/checksums.txt
 

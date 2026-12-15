@@ -2,6 +2,11 @@
 
 Shipped first, then what comes next in rough order. Each line is one change someone can pick up.
 
+## 1.9 (unreleased)
+
+- **Dashboard as a release asset.** Each release carries `unthrottle-dashboard_<version>.json`, in the signed
+  checksums, so Grafana without the dashboard sidecar can import it by URL; the notes give the link.
+
 ## 1.8 (shipped 2026-12-15)
 
 - **Dashboard shows the verdict.** A top panel lists the containers the operator judges throttled
@@ -108,7 +113,7 @@ Shipped first, then what comes next in rough order. Each line is one change some
 
 ## Next
 
-- **Dashboard as a release asset.** Attach `unthrottle.json` to each GitHub release, so Grafana without the
-  dashboard sidecar can import it by URL.
+- **`unthrottle_build_info`.** The operator's /metrics is empty until a limited workload exists, so a scrape can't
+  tell "up, nothing to report" from "down". Export a constant gauge with the version on both servers.
 - **Burst-aware judgement.** Read `nr_bursts` and `burst_usec`. Kubernetes has no field for `cpu.max.burst` yet,
   so this waits for a KEP that lets a pod ask for burst; until then the counters would always read zero.

@@ -87,6 +87,8 @@ jobs:
           go install github.com/quenchworks/unthrottle/src/cmd/unthrottle@v${V}
           docker pull ghcr.io/quenchworks/unthrottle@${DIGEST}
           helm install unthrottle oci://ghcr.io/quenchworks/charts/unthrottle -n unthrottle-system --create-namespace
+          # Grafana without the dashboard sidecar: Dashboards > New > Import, paste this URL
+          https://github.com/quenchworks/unthrottle/releases/download/v${V}/unthrottle-dashboard_${V}.json
           \`\`\`
 
           ## Verify
@@ -97,4 +99,4 @@ jobs:
           sha256sum -c checksums.txt --ignore-missing
           \`\`\`
           NOTES
-          gh release create "v${V}" dist/*.tar.gz dist/*.tgz dist/checksums.txt* --title "v${V}" --notes-file notes.md --generate-notes
+          gh release create "v${V}" dist/*.tar.gz dist/*.tgz dist/*.json dist/checksums.txt* --title "v${V}" --notes-file notes.md --generate-notes
