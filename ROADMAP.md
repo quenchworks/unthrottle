@@ -7,6 +7,8 @@ Shipped first, then what comes next in rough order. Each line is one change some
 - **Dashboard shows the verdict.** A top panel lists the containers the operator judges throttled
   (`unthrottle_workload_throttling == 1`), each ratio beside its own threshold, so the dashboard agrees with the
   reports and the alert (#27).
+- **`helm test`.** A test Pod runs the image's hidden `probe` command against the operator's and an agent's
+  `/metrics`, so an install proves itself without a Prometheus. `make e2e` runs it (#28).
 
 ## 1.7 (shipped 2026-12-15)
 
@@ -106,7 +108,7 @@ Shipped first, then what comes next in rough order. Each line is one change some
 
 ## Next
 
-- **`helm test`.** A test Pod that reaches the operator's and one agent's metrics endpoints and checks the
-  ThrottleReport CRD is served, so an install can prove itself without a Prometheus.
+- **Dashboard as a release asset.** Attach `unthrottle.json` to each GitHub release, so Grafana without the
+  dashboard sidecar can import it by URL.
 - **Burst-aware judgement.** Read `nr_bursts` and `burst_usec`. Kubernetes has no field for `cpu.max.burst` yet,
   so this waits for a KEP that lets a pod ask for burst; until then the counters would always read zero.
