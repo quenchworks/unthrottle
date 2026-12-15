@@ -68,6 +68,10 @@ type ThrottleReportStatus struct {
 	ThrottledRatio float64           `json:"throttledRatio"`
 	Recommendation string            `json:"recommendation"`
 	Containers     []ContainerStatus `json:"containers"`
+	// Threshold is the throttled share the workload was judged at, and ThresholdSource where it came from:
+	// "pod" (its pods' ThresholdAnnotation), "namespace" or "flag" (--threshold).
+	Threshold       float64 `json:"threshold,omitempty"`
+	ThresholdSource string  `json:"thresholdSource,omitempty"`
 	// LastAction is the operator's last change to the workload, if it made one.
 	LastAction *Action `json:"lastAction,omitempty"`
 	// ProposedPatch is the JSON patch the operator would apply to the workload if it carried the

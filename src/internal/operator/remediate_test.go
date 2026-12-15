@@ -307,16 +307,17 @@ func TestThreshold(t *testing.T) {
 	for _, tc := range []struct {
 		wk   workloadKey
 		want float64
+		src  string
 		hurt bool
 	}{
-		{wk("batch"), 0.02, true},
-		{workloadKey{"batch", "Deployment", "junk"}, 0.5, false},
-		{workloadKey{"batch", "Deployment", "other"}, 0.5, false},
-		{wk("bad"), 0.05, true}, {wk("pct"), 0.05, true}, {wk("none"), 0.05, true},
+		{wk("batch"), 0.02, "pod", true},
+		{workloadKey{"batch", "Deployment", "junk"}, 0.5, "namespace", false},
+		{workloadKey{"batch", "Deployment", "other"}, 0.5, "namespace", false},
+		{wk("bad"), 0.05, "flag", true}, {wk("pct"), 0.05, "flag", true}, {wk("none"), 0.05, "flag", true},
 	} {
-		thr := o.threshold(ctx, tc.wk)
-		if thr != tc.want || o.hurting(c, thr) != tc.hurt {
-			t.Errorf("%v: threshold %v hurting %v, want %v %v", tc.wk, thr, o.hurting(c, thr), tc.want, tc.hurt)
+		thr, src := o.threshold(ctx, tc.wk)
+		if thr != tc.want || src != tc.src || o.hurting(c, thr) != tc.hurt {
+			t.Errorf("%v: threshold %v from %s hurting %v, want %v from %s %v", tc.wk, thr, src, o.hurting(c, thr), tc.want, tc.src, tc.hurt)
 		}
 	}
 }

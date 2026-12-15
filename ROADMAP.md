@@ -10,6 +10,9 @@ Shipped first, then what comes next in rough order. Each line is one change some
 - **Workload threshold.** The same annotation on a workload's pod template beats the Namespace value. The node
   agent reports it with each container from the pods it already lists, so judgement still reads no workload
   objects (#23).
+- **Threshold in the report.** Each ThrottleReport carries the threshold it was judged at and its source
+  (`pod`, `namespace` or `flag`), shown by `kubectl get throttlereports -o wide`, so a quiet workload with a loose
+  threshold is visible as such (#24).
 
 ## 1.5 (shipped 2026-12-15)
 
@@ -86,8 +89,5 @@ Shipped first, then what comes next in rough order. Each line is one change some
 
 ## Next
 
-- **Show the threshold in use.** Put the ratio a workload was judged at, and where it came from (pod, Namespace
-  or `--threshold`), in its ThrottleReport status and `unthrottle top`, so a stricter or looser judgement is
-  visible without reading annotations.
 - **Burst-aware judgement.** Read `nr_bursts` and `burst_usec`. Kubernetes has no field for `cpu.max.burst` yet,
   so this waits for a KEP that lets a pod ask for burst; until then the counters would always read zero.

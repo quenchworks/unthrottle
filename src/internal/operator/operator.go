@@ -309,8 +309,9 @@ func (o *operator) reconcile(ctx context.Context) error {
 			delete(o.throttled, wk)
 			continue
 		}
-		thr := o.threshold(ctx, wk)
+		thr, src := o.threshold(ctx, wk)
 		st := o.summarize(wk, ctrs, thr)
+		st.Threshold, st.ThresholdSource = thr, src
 		var hurt []string
 		for _, c := range st.Containers {
 			if o.hurting(c, thr) {
@@ -581,22 +582,23 @@ func (o *operator) hurting(c v1.ContainerStatus, thr float64) bool {
 	return c.LimitCores > 0 && c.Periods >= o.cfg.MinPeriods && c.ThrottledRatio >= thr
 }
 
-// threshold is the throttled share a workload is judged at: the ThresholdAnnotation on its pods (set through the
-// pod template), else on its Namespace, else --threshold. A value that is not a ratio in (0, 1] is skipped.
-func (o *operator) threshold(ctx context.Context, wk workloadKey) float64 {
+// threshold is the throttled share a workload is judged at, and where it came from: the ThresholdAnnotation on its
+// pods (set through the pod template), else on its Namespace, else --threshold. A value that is not a ratio in
+// (0, 1] is skipped.
+func (o *operator) threshold(ctx context.Context, wk workloadKey) (float64, string) {
 	if v := o.podThreshold[wk]; v != "" {
 		if t, ok := ratio(v); ok {
-			return t
+			return t, "pod"
 		}
 		slog.Warn("ignoring workload threshold, want a ratio in (0, 1]", "workload", wk, "value", v)
 	}
 	if v, ok := o.namespaceOptIn(ctx, wk.Namespace)[v1.ThresholdAnnotation]; ok {
 		if t, ok := ratio(v); ok {
-			return t
+			return t, "namespace"
 		}
 		slog.Warn("ignoring namespace threshold, want a ratio in (0, 1]", "namespace", wk.Namespace, "value", v)
 	}
-	return o.cfg.Threshold
+	return o.cfg.Threshold, "flag"
 }
 
 func ratio(v string) (float64, bool) {
@@ -638,7 +640,7 @@ func (o *operator) remediate(ctx context.Context, wk workloadKey, st v1.Throttle
 	if _, ok := workloadGVR[wk.Kind]; !ok {
 		return "", "", nil
 	}
-	thr := o.threshold(ctx, wk)
+	thr, _ := o.threshold(ctx, wk)
 	var hurting []string
 	for _, c := range st.Containers {
 		if o.hurting(c, thr) {
