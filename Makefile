@@ -95,8 +95,8 @@ dist: chart-deps ## Release artifacts in dist/: a tarball per platform, the pack
 
 .PHONY: assets
 assets: ## Regenerate the README diagrams (.github/assets, needs the drawio CLI)
-	@cd .github/assets && python3 build.py && for f in architecture flow; do drawio -x -f svg -b 16 -o $$f.svg $$f.drawio >/dev/null; done
-	@echo "wrote .github/assets/{architecture,flow}.svg"
+	@cd .github/assets && python3 build.py && for f in architecture flow policy; do drawio -x -f svg -b 16 -o $$f.svg $$f.drawio >/dev/null; done
+	@echo "wrote .github/assets/{architecture,flow,policy}.svg"
 
 .PHONY: next-version
 next-version: ## Print the next release version (MAJOR.MINOR.YYYYMMDDNN)
