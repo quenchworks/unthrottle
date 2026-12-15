@@ -100,7 +100,8 @@ Shipped first, then what comes next in rough order. Each line is one change some
 
 ## Next
 
-- **Grafana dashboard in the chart.** A ConfigMap with the grafana_dashboard label (off by default) showing
-  throttled workloads, each one's ratio against its threshold, and remediation events, from the 1.7 gauges.
+- **Dashboard shows the verdict.** The 1.2 dashboard plots raw ratios only. Add a panel of the workloads the
+  operator judges throttled (`unthrottle_workload_throttling`), each ratio drawn against its own threshold
+  (`unthrottle_workload_threshold_ratio`), so the dashboard agrees with the reports and the alert.
 - **Burst-aware judgement.** Read `nr_bursts` and `burst_usec`. Kubernetes has no field for `cpu.max.burst` yet,
   so this waits for a KEP that lets a pod ask for burst; until then the counters would always read zero.
