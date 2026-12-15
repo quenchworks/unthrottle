@@ -2,7 +2,7 @@
 
 Shipped first, then what comes next in rough order. Each line is one change someone can pick up.
 
-## 1.8 (unreleased)
+## 1.8 (shipped 2026-12-15)
 
 - **Dashboard shows the verdict.** A top panel lists the containers the operator judges throttled
   (`unthrottle_workload_throttling == 1`), each ratio beside its own threshold, so the dashboard agrees with the
