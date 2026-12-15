@@ -8,7 +8,7 @@ Shipped first, then what comes next in rough order. Each line is one change some
   (`unthrottle_workload_throttling == 1`), each ratio beside its own threshold, so the dashboard agrees with the
   reports and the alert (#27).
 - **`helm test`.** A test Pod runs the image's hidden `probe` command against the operator's and an agent's
-  `/metrics`, so an install proves itself without a Prometheus. `make e2e` runs it (#28).
+  `/metrics` (each must answer 200), so an install proves itself without a Prometheus. `make e2e` runs it (#28).
 
 ## 1.7 (shipped 2026-12-15)
 
