@@ -2,6 +2,12 @@
 
 Shipped first, then what comes next in rough order. Each line is one change someone can pick up.
 
+## 1.8 (unreleased)
+
+- **Dashboard shows the verdict.** A top panel lists the containers the operator judges throttled
+  (`unthrottle_workload_throttling == 1`), each ratio beside its own threshold, so the dashboard agrees with the
+  reports and the alert (#27).
+
 ## 1.7 (shipped 2026-12-15)
 
 - **Alert at the workload's threshold.** The operator exports `unthrottle_workload_threshold_ratio` and
@@ -100,8 +106,7 @@ Shipped first, then what comes next in rough order. Each line is one change some
 
 ## Next
 
-- **Dashboard shows the verdict.** The 1.2 dashboard plots raw ratios only. Add a panel of the workloads the
-  operator judges throttled (`unthrottle_workload_throttling`), each ratio drawn against its own threshold
-  (`unthrottle_workload_threshold_ratio`), so the dashboard agrees with the reports and the alert.
+- **`helm test`.** A test Pod that reaches the operator's and one agent's metrics endpoints and checks the
+  ThrottleReport CRD is served, so an install can prove itself without a Prometheus.
 - **Burst-aware judgement.** Read `nr_bursts` and `burst_usec`. Kubernetes has no field for `cpu.max.burst` yet,
   so this waits for a KEP that lets a pod ask for burst; until then the counters would always read zero.
