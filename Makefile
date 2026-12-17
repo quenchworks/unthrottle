@@ -88,7 +88,11 @@ dist: chart-deps ## Release artifacts in dist/: a tarball per platform, the pack
 	  GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $$out/unthrottle ./src/cmd/unthrottle; \
 	  tar -czf dist/unthrottle_$(VERSION)_$${os}_$${arch}.tar.gz -C $$out unthrottle -C $(CURDIR) LICENSE README.md; \
 	done
-	@helm package $(CHART) --version $(VERSION) --app-version $(VERSION) -d dist >/dev/null
+	@# the release chart pulls the catalog image of this version, not the tag in values.yaml
+	@mkdir -p dist/build/chart && cp -r $(CHART) dist/build/chart/
+	@sed -i 's/^  tag: ".*"/  tag: "$(VERSION)"/' dist/build/chart/unthrottle/values.yaml
+	@grep -q '^  tag: "$(VERSION)"' dist/build/chart/unthrottle/values.yaml
+	@helm package dist/build/chart/unthrottle --version $(VERSION) --app-version $(VERSION) -d dist >/dev/null
 	@cp $(CHART)/dashboards/unthrottle.json dist/unthrottle-dashboard_$(VERSION).json
 	@cd dist && sha256sum unthrottle*$(VERSION)* > checksums.txt
 	@cat dist/checksums.txt
